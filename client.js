@@ -1,8 +1,7 @@
 /**
- * Image studio, browser half: a sidebar entry plus the main-column page
- * it opens. The page reads like a conversation: results stream above, and one
- * composer at the bottom carries the prompt, the reference images, the model
- * picker, the size controls, and the generate action.
+ * Image studio, browser half: a DSW two-pane creative studio with a visual
+ * conversation rail on the left, a gallery-grade generation stream on the right,
+ * and a unified bottom composer powered by `@deepseek-ai/dsh-client-ui-primitives`.
  *
  * Every credentialed call happens on the Host route; this module only submits
  * parameters and renders the returned image URLs.
@@ -14,6 +13,32 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const { useCallback, useEffect, useMemo, useRef, useState } = React
+    const {
+      Button,
+      IconCheckOutlineRegular,
+      IconCloseOutlineRegular,
+      IconCopyOutlineRegular,
+      IconDownloadOutlineRegular,
+      IconEditOutlineRegular,
+      IconFullscreenOutlineRegular,
+      IconPanelLeftOutlineRegular,
+      IconPaperclipOutlineRegular,
+      IconPlusOutlineRegular,
+      IconRefreshOutlineRegular,
+      IconRightUpOutlineRegular,
+      IconSlidersTwoOutlineRegular,
+      IconSparkleRegular,
+      IconTrashOutlineRegular,
+      IconWarningOutlineRegular,
+      Input,
+      Modal,
+      Pill,
+      StateDot,
+      Tag,
+      Toast,
+      Tooltip,
+      fileSizeText,
+    } = require('@deepseek-ai/dsh-client-ui-primitives')
 
     /** Shared by the sidebar entry and the main panel it opens. */
     const PANEL_ID = 'image-studio'
@@ -24,6 +49,15 @@ window.__ModuleLoader__.load({
     /** Dictionary namespace owned by this plugin. */
     const NS = 'imageStudio'
 
+    /** Where the in-flight job id survives a page switch or a reload. */
+    const JOB_KEY = 'dsh-image-studio-job'
+    /** Whether the next run continues from the previous result. */
+    const CHAIN_KEY = 'dsh-image-studio-chain'
+    /** Whether a chained run resends the previous prompt. */
+    const CARRY_KEY = 'dsh-image-studio-carry'
+    /** Which conversation the page is showing. */
+    const THREAD_KEY = 'dsh-image-studio-thread'
+
     const DICT = {
       zh: {
         panel: '生图工坊',
@@ -33,67 +67,104 @@ window.__ModuleLoader__.load({
         otherModels: '其它模型',
         model: '模型',
         prompt: '提示词',
-        promptHint: '描述画面：主体、风格、光线、构图 · 粘贴、拖入或点左下按钮上传图片 · 回车生成',
-        negative: '负面提示词',
-        negativeHint: '不想出现的内容',
+        promptHint: '描述画面：主体、风格、光线、构图 · 粘贴或拖入图片即可图生图 · Enter 生成',
+        negative: '负面词',
+        negativeLabel: '负面提示词',
+        negativeHint: '输入画面中不希望出现的元素，如：模糊、水印、多余手指…',
         reference: '参考图',
-        addImage: '上传图片',
-        clearImage: '清空参考图',
-        ratio: '比例',
+        addImage: '上传参考图（最多 4 张）',
+        clearImage: '清空',
+        removeImage: '移除参考图',
+        dropHint: '松开鼠标即可添加为参考图（最多 4 张）',
+        ratio: '画面比例',
         resolution: '分辨率',
         count: '张数',
         advanced: '更多参数',
         collapse: '收起参数',
-        seed: '种子',
-        quality: '质量',
-        format: '格式',
-        protocol: '协议',
-        size: '像素',
+        seed: '随机种子',
+        seedPlaceholder: '留空随机',
+        quality: '画质档位',
+        format: '输出格式',
+        protocol: '调用协议',
         customRatio: '自定义比例',
-        probe: '探测能力',
-        fixedByModel: '由模型决定',
-        unsupported: '该模型不支持',
-        modelCaps: '该模型',
+        probe: '模型探测',
+        fixedByModel: '由模型固定',
+        unsupported: '当前模型不支持',
+        modelCaps: '模型特性',
         probeMeta: '查模型信息',
         probeSizes: '测尺寸 ×3',
-        probing: '探测中',
+        probing: '探测中…',
         endpoints: '端点类型',
         requested: '请求',
         actual: '实际',
         status: '状态',
-        noCatalog: '该中转没有披露模型元数据',
+        noCatalog: '该中转未披露模型元数据',
         catalogModels: '模型总数',
         generate: '生成',
-        generating: '生成中',
+        generating: '生成中…',
+        generatingBanner: '正在生成图像',
         refresh: '刷新',
         reuse: '复用参数',
+        copyPrompt: '复制提示词',
         open: '新窗口打开',
-        emptyTitle: '还没有生成过图片',
-        emptyBody: '在下面写好提示词，选好模型，点「生成」',
+        download: '下载原图',
+        zoom: '放大预览',
+        close: '关闭',
+        cancel: '取消',
+        emptyTitle: '开始创作你的第一张作品',
+        emptyBody: '选择模型并描述你想生成的画面，或点击下方灵感示例快速上手',
+        emptyTipPaste: 'Ctrl+V 粘贴参考图',
+        emptyTipDrop: '拖拽图片进入图生图',
+        emptyTipEnter: 'Enter 发送 · Shift+Enter 换行',
         elapsed: '耗时',
-        noModel: '设置 → 模型 里还没有可用的模型',
-        noKey: '缺密钥',
+        noModel: '请在「设置 → 模型」中添加模型',
+        noKey: '未配置密钥',
         autoProtocol: '自动推断',
-        limitedEdit: '该模型不吃参考图，会按文生图处理',
+        limitedEdit: '当前模型不支持参考图，将按文生图生成',
         continueEdit: '继续修改',
         chain: '接上一张',
         chainOff: '独立生成',
-        chainHint: '开启后，没粘图时自动用上一张结果当参考图',
+        chainHint: '开启后，未手动上传参考图时自动以上一张成品继续修改',
         carry: '带原词',
         carryOff: '只发新词',
-        carryHint: '接上一张时，把上一轮的提示词一起发过去',
-        basedOnLast: '基于上一张',
+        carryHint: '接上一张时，将上一轮提示词一并附带以稳定主体',
         newThread: '新建会话',
         newThreadName: '新会话',
+        threadsTitle: '历史会话',
+        threadsEmpty: '暂无历史会话',
+        threadTurns: '{n} 轮',
         deleteThread: '删除会话',
+        deleteModalTitle: '删除该会话？',
+        deleteModalBody: '将从侧边列表移除「{title}」，已生成的图片文件仍会安全保留在磁盘中。',
         deleteConfirm: '确认删除',
-        deleteHint: '从列表移除该会话，已生成的图片仍留在磁盘上',
-        thread: '会话',
+        toggleRail: '切换会话列表',
+        railModelsReady: '已就绪 {n} 个生图模型',
+        railNoModels: '尚未检测到生图模型',
+        modeT2I: '文生图',
+        modeI2I: '图生图',
         retryDownload: '手动重下',
-        retrying: '重下中',
+        retrying: '正在下载…',
         copyLinks: '复制直链',
         copied: '已复制',
-        retryHint: '图已经生成，只是没下下来；点这里直接重拉直链，不重新生成',
+        retryHint: '上游已完成出图但下载中断，可直接重拉直链，无需重新计费生成',
+        retryLinkCount: '{n} 条直链',
+        toastPromptCopied: '已复制提示词',
+        toastLinksCopied: '已复制图片直链',
+        toastLoadedRef: '已将图片载入参考图，可继续输入修改描述',
+        toastReused: '已填充该轮参数',
+        toastThreadDeleted: '已移除会话',
+        errPromptEmpty: '请先输入提示词',
+        errReadRef: '读取该图片失败，请重试',
+        errTimeout: '生成超时，请稍后刷新查看历史',
+        probeHint: '如需实测不同比例的真实出图像素，点击「测尺寸 ×3」（将发起真实调用）',
+        sample1Tag: '商业摄影',
+        sample1Text: '极简磨砂玻璃香水瓶置于浅灰大理石台面，柔和侧逆光与细密水珠微距，克制高级的棚拍商业摄影质感',
+        sample2Tag: '水彩建筑',
+        sample2Text: '江南雨后青瓦白墙与拱桥水中倒影，通透水彩手绘插画风格，薄雾晨光，温润细腻的水彩纸纹理',
+        sample3Tag: '电影感',
+        sample3Text: '雨夜霓虹下的赛博小巷，潮湿石板路反射暖琥珀与冷青色灯牌，35mm 电影胶片颗粒与浅景深镜头',
+        sample4Tag: '3D 角色',
+        sample4Text: '戴着复古飞行员护目镜的柴犬机械师，精致柔和的 3D 工作室柔光渲染，毛发细节清晰，干净浅色背景',
       },
       en: {
         panel: 'Image Studio',
@@ -103,74 +174,1369 @@ window.__ModuleLoader__.load({
         otherModels: 'Other models',
         model: 'Model',
         prompt: 'Prompt',
-        promptHint: 'Subject, style, light · Paste, drop, or use the button at left · Enter sends',
-        negative: 'Negative prompt',
-        negativeHint: 'What to leave out',
+        promptHint: 'Describe subject, style, lighting · Paste or drop images for edit · Enter sends',
+        negative: 'Negative',
+        negativeLabel: 'Negative prompt',
+        negativeHint: 'Elements to keep out of the image (e.g. blurry, watermark, extra fingers)…',
         reference: 'References',
-        addImage: 'Add image',
-        clearImage: 'Clear references',
-        ratio: 'Aspect',
+        addImage: 'Upload reference images (up to 4)',
+        clearImage: 'Clear',
+        removeImage: 'Remove reference',
+        dropHint: 'Drop images here to attach as references (up to 4)',
+        ratio: 'Aspect ratio',
         resolution: 'Resolution',
         count: 'Count',
         advanced: 'More options',
         collapse: 'Fewer options',
         seed: 'Seed',
+        seedPlaceholder: 'Random',
         quality: 'Quality',
         format: 'Format',
         protocol: 'Protocol',
-        size: 'Pixels',
         customRatio: 'Custom ratio',
-        probe: 'Probe',
-        fixedByModel: 'Set by the model',
-        unsupported: 'unsupported',
-        modelCaps: 'This model',
+        probe: 'Model probe',
+        fixedByModel: 'Fixed by model',
+        unsupported: 'Not supported by model',
+        modelCaps: 'Capabilities',
         probeMeta: 'Model info',
         probeSizes: 'Test sizes ×3',
-        probing: 'Probing',
+        probing: 'Probing…',
         endpoints: 'Endpoints',
-        requested: 'asked',
-        actual: 'got',
-        status: 'status',
+        requested: 'Requested',
+        actual: 'Actual',
+        status: 'Status',
         noCatalog: 'This relay discloses no model metadata',
         catalogModels: 'Models listed',
         generate: 'Generate',
-        generating: 'Generating',
+        generating: 'Generating…',
+        generatingBanner: 'Generating image',
         refresh: 'Refresh',
-        reuse: 'Reuse',
-        open: 'Open',
-        emptyTitle: 'Nothing generated yet',
-        emptyBody: 'Write a prompt below, pick a model, then press Generate',
-        elapsed: 'elapsed',
-        noModel: 'No model is configured under Settings → Models',
-        noKey: 'no key',
+        reuse: 'Reuse params',
+        copyPrompt: 'Copy prompt',
+        open: 'Open in tab',
+        download: 'Download',
+        zoom: 'Zoom',
+        close: 'Close',
+        cancel: 'Cancel',
+        emptyTitle: 'Create your first image',
+        emptyBody: 'Pick a model and describe the scene below, or click a starter prompt to begin',
+        emptyTipPaste: 'Ctrl+V paste reference',
+        emptyTipDrop: 'Drag & drop image-to-image',
+        emptyTipEnter: 'Enter to send · Shift+Enter newline',
+        elapsed: 'Elapsed',
+        noModel: 'Configure a model under Settings → Models',
+        noKey: 'No API key',
         autoProtocol: 'Auto',
-        limitedEdit: 'This model ignores references; it runs text to image',
+        limitedEdit: 'This model ignores references and runs text-to-image',
         continueEdit: 'Keep editing',
-        chain: 'Chain from last',
+        chain: 'Chain last',
         chainOff: 'Standalone',
-        chainHint: 'When on, the previous result becomes the reference if nothing is pasted',
+        chainHint: 'Automatically use the previous output as reference when none is attached',
         carry: 'Carry prompt',
         carryOff: 'New words only',
-        carryHint: 'When chaining, send the previous prompt along with the new one',
-        basedOnLast: 'from previous',
-        newThread: 'New chat',
-        newThreadName: 'New chat',
-        deleteThread: 'Delete chat',
-        deleteConfirm: 'Confirm delete',
-        deleteHint: 'Removes the conversation from the list; generated files stay on disk',
-        thread: 'Chat',
+        carryHint: 'Include the previous prompt when chaining edits to preserve subject identity',
+        newThread: 'New session',
+        newThreadName: 'New session',
+        threadsTitle: 'Sessions',
+        threadsEmpty: 'No sessions yet',
+        threadTurns: '{n} runs',
+        deleteThread: 'Delete session',
+        deleteModalTitle: 'Delete this session?',
+        deleteModalBody: 'Removes "{title}" from the list. Generated image files remain safe on disk.',
+        deleteConfirm: 'Delete',
+        toggleRail: 'Toggle session list',
+        railModelsReady: '{n} image models ready',
+        railNoModels: 'No image models configured',
+        modeT2I: 'Text to Image',
+        modeI2I: 'Image to Image',
         retryDownload: 'Retry download',
-        retrying: 'Downloading',
+        retrying: 'Downloading…',
         copyLinks: 'Copy links',
         copied: 'Copied',
-        retryHint: 'The image was generated but never arrived; pull the link again without paying for another run',
+        retryHint: 'The upstream image succeeded but download failed; pull the links directly without regenerating',
+        retryLinkCount: '{n} links',
+        toastPromptCopied: 'Prompt copied',
+        toastLinksCopied: 'Direct links copied',
+        toastLoadedRef: 'Image attached as reference — describe your edits',
+        toastReused: 'Parameters loaded into composer',
+        toastThreadDeleted: 'Session removed',
+        errPromptEmpty: 'Write a prompt first',
+        errReadRef: 'Could not read image back',
+        errTimeout: 'Generation timed out; refresh history shortly',
+        probeHint: 'Click "Test sizes ×3" to verify actual rendered dimensions (makes live calls)',
+        sample1Tag: 'Product',
+        sample1Text: 'Minimal frosted glass perfume bottle on pale grey travertine stone, soft backlit studio light, crisp condensation droplets',
+        sample2Tag: 'Watercolor',
+        sample2Text: 'Rain-washed stone bridge and whitewashed roofs reflected in a quiet canal, translucent watercolor illustration, soft morning mist',
+        sample3Tag: 'Cinematic',
+        sample3Text: 'Rainy neon alley at dusk, wet cobblestones reflecting warm amber and cyan signs, 35mm film grain and shallow depth of field',
+        sample4Tag: '3D Character',
+        sample4Text: 'Shiba Inu mechanic wearing vintage brass aviator goggles, refined 3D studio lighting, crisp fur detail, clean neutral backdrop',
       },
     }
 
-    /** Active copy table, chosen once from the browser language. */
-    const LANG = String(typeof navigator === 'undefined' ? 'zh' : navigator.language ?? 'zh')
+    /** Ratios the picker offers, in the user's preferred order. */
+    const PRESET_RATIOS = ['1:1', '4:3', '3:2', '16:9', '9:16', '4:5', '3:4', '2:3', '21:9']
+
+    /** Short use case shown beside each ratio in the picker. */
+    const RATIO_LABELS = {
+      zh: {
+        '1:1': '方形 · 头像',
+        '4:3': '相机 · PPT',
+        '3:2': '单反 · 横版',
+        '16:9': '宽屏 · 视频',
+        '9:16': '竖屏 · 手机',
+        '4:5': '竖版 · 满屏',
+        '3:4': '小红书竖图',
+        '2:3': '海报 · 摄影',
+        '21:9': '电影宽幅',
+      },
+      en: {
+        '1:1': 'Square',
+        '4:3': 'Classic',
+        '3:2': 'Photo',
+        '16:9': 'Widescreen',
+        '9:16': 'Vertical',
+        '4:5': 'Portrait',
+        '3:4': 'Social',
+        '2:3': 'Poster',
+        '21:9': 'Cinema',
+      },
+    }
+
+    /** Language resolver that follows DSH locale preference when mounted. */
+    let activeLang = String(typeof navigator === 'undefined' ? 'zh' : navigator.language ?? 'zh')
       .toLowerCase().startsWith('zh') ? 'zh' : 'en'
-    const t = { text: (key) => (DICT[LANG] ?? DICT.zh)[key] ?? key }
+    const langListeners = new Set()
+
+    function setActiveLang(next) {
+      const normalized = String(next ?? '').toLowerCase().startsWith('en') ? 'en' : 'zh'
+      if (normalized === activeLang) return
+      activeLang = normalized
+      for (const listener of langListeners) listener(normalized)
+    }
+
+    function useStudioLocale() {
+      const [lang, setLang] = useState(activeLang)
+      useEffect(() => {
+        langListeners.add(setLang)
+        if (lang !== activeLang) setLang(activeLang)
+        return () => { langListeners.delete(setLang) }
+      }, [lang])
+      const t = useCallback((key, params) => {
+        const table = DICT[lang] ?? DICT.zh
+        let text = table[key] ?? DICT.zh[key] ?? key
+        if (params !== undefined) {
+          for (const [k, v] of Object.entries(params)) {
+            text = text.replaceAll(`{${k}}`, String(v))
+          }
+        }
+        return text
+      }, [lang])
+      return { lang, t }
+    }
+
+    /** App-wide toast channel mounted onto shell.overlay. */
+    let toastSeq = 0
+    const toastListeners = new Set()
+    let currentToast = null
+
+    function showToast(text, tone = 'success') {
+      toastSeq += 1
+      currentToast = { id: toastSeq, text, tone }
+      for (const listener of toastListeners) listener(currentToast)
+    }
+
+    function dismissToast(id) {
+      if (currentToast?.id !== id) return
+      currentToast = null
+      for (const listener of toastListeners) listener(null)
+    }
+
+    function ImageStudioToast() {
+      const [toast, setToast] = useState(currentToast)
+      useEffect(() => {
+        toastListeners.add(setToast)
+        return () => { toastListeners.delete(setToast) }
+      }, [])
+      if (toast === null) return null
+      return h(Toast, {
+        key: toast.id,
+        text: toast.text,
+        tone: toast.tone === 'success' ? 'success' : undefined,
+        onDone: () => dismissToast(toast.id),
+      })
+    }
+
+    /** Scoped stylesheet adhering strictly to DSW tokens, 0.5px borders, and light/dark parity. */
+    const STUDIO_CSS = `
+.dsh-img-page {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* Left session rail: aligned with AgentTeam and Knowledge Base rails. */
+.dsh-img-rail {
+  display: flex;
+  flex: 0 0 256px;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.dsh-img-rail[data-collapsed='true'] {
+  display: none;
+}
+
+.dsh-img-rail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 28px 12px 14px 16px;
+}
+
+[data-platform='darwin'] .dsh-img-rail-head {
+  padding-top: calc(28px + var(--dsh-frame-top-clearance, 0px));
+}
+
+.dsh-img-rail-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-img-rail-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 12px 8px 16px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.dsh-img-rail-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-img-rail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 8px 12px;
+  scrollbar-gutter: stable;
+  --dsh-scrollbar-width: 9px;
+  --dsh-scrollbar-thumb-border: 2px;
+}
+
+.dsh-img-thread-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dsh-img-thread-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  border-radius: var(--dsw-radius-md);
+  color: var(--dsw-alias-label-primary);
+  transition: background 120ms ease;
+}
+
+.dsh-img-thread-row:hover {
+  background: var(--dsw-specific-sidebar-nav-item-hover);
+}
+
+.dsh-img-thread-row[data-selected='true'],
+.dsh-img-thread-row[data-selected='true']:hover {
+  background: var(--dsw-specific-sidebar-nav-item-active);
+}
+
+.dsh-img-thread-btn {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dsh-img-thread-btn:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+.dsh-img-thread-thumb {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--dsw-radius-sm);
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-interactive-bg-hover);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-img-thread-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.dsh-img-thread-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dsh-img-thread-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.dsh-img-thread-meta {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-img-thread-row[data-selected='true'] .dsh-img-thread-meta {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dsh-img-thread-del {
+  flex: none;
+  margin-right: 4px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.dsh-img-thread-row:hover .dsh-img-thread-del,
+.dsh-img-thread-row:focus-within .dsh-img-thread-del {
+  opacity: 1;
+}
+
+.dsh-img-rail-empty {
+  margin: 0;
+  padding: 28px 12px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12.5px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.dsh-img-rail-foot {
+  margin: 0;
+  padding: 12px 16px 14px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* Main creative pane. */
+.dsh-img-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dsh-img-pane-head {
+  flex: none;
+  padding: 24px clamp(18px, 3vw, 32px) 14px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+[data-platform='darwin'] .dsh-img-pane-head {
+  padding-top: calc(24px + var(--dsh-frame-top-clearance, 0px));
+}
+
+.dsh-img-pane-head-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+.dsh-img-pane-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dsh-img-pane-title {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+.dsh-img-pane-right {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Stream scroll region. */
+.dsh-img-stream {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 20px clamp(18px, 3vw, 32px) 16px;
+  scrollbar-gutter: stable;
+  --dsh-scrollbar-width: 9px;
+  --dsh-scrollbar-thumb-border: 2px;
+}
+
+.dsh-img-stream-inner {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+/* Empty welcome canvas. */
+.dsh-img-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px 8px 16px;
+  text-align: center;
+}
+
+.dsh-img-empty-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.dsh-img-empty h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 26px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsh-img-empty-sub {
+  max-width: 500px;
+  margin: -4px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dsh-img-samples {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  max-width: 720px;
+  margin-top: 8px;
+}
+
+.dsh-img-sample {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 13px 15px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.dsh-img-sample:hover {
+  border-color: var(--dsw-alias-border-l4);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.dsh-img-sample:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.dsh-img-sample-text {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12.5px;
+  line-height: 19px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.dsh-img-tips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.dsh-img-tip {
+  padding: 3px 10px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11.5px;
+  line-height: 18px;
+}
+
+/* Conversation turn: user prompt bubble + gallery showcase. */
+.dsh-img-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dsh-img-bubble-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.dsh-img-bubble-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: min(82%, 680px);
+}
+
+.dsh-img-bubble {
+  padding: 10px 14px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: 16px 16px 4px 16px;
+  background: var(--dsw-alias-settings-card-fill);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.dsh-img-bubble-meta {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-img-gallery {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+
+.dsh-img-gallery[data-single='true'] {
+  grid-template-columns: minmax(0, 560px);
+}
+
+.dsh-img-card {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+  transition: border-color 140ms ease;
+}
+
+.dsh-img-card:hover {
+  border-color: var(--dsw-alias-border-l4);
+}
+
+.dsh-img-card-stage {
+  position: relative;
+  overflow: hidden;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.dsh-img-card-zoom {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  line-height: 0;
+}
+
+.dsh-img-card-zoom:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
+.dsh-img-card-zoom img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 540px;
+  object-fit: contain;
+  transition: transform 220ms ease;
+}
+
+.dsh-img-card:hover .dsh-img-card-zoom img {
+  transform: scale(1.015);
+}
+
+.dsh-img-card-overlay {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--dsw-radius-md);
+  background: rgba(15, 18, 24, 0.72);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.dsh-img-card:hover .dsh-img-card-overlay,
+.dsh-img-card:focus-within .dsh-img-card-overlay {
+  opacity: 1;
+}
+
+.dsh-img-overlay-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.dsh-img-overlay-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.dsh-img-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-img-card-dims {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dsh-img-card-link {
+  color: var(--dsw-alias-state-business-primary);
+  text-decoration: none;
+  flex: none;
+}
+
+.dsh-img-card-link:hover {
+  text-decoration: underline;
+}
+
+.dsh-img-turn-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.dsh-img-turn-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-img-turn-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Pending generation card. */
+.dsh-img-pending {
+  max-width: 440px;
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+}
+
+.dsh-img-pending-canvas {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 220px;
+  max-height: 360px;
+  width: 100%;
+  background-color: var(--dsw-alias-bg-layer-1);
+  background-image: linear-gradient(
+    110deg,
+    transparent 20%,
+    var(--dsw-alias-interactive-bg-hover) 46%,
+    transparent 72%
+  );
+  background-size: 240% 100%;
+  background-repeat: no-repeat;
+  animation: dsh-img-shimmer 1.6s ease-in-out infinite;
+}
+
+.dsh-img-pending-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-settings-card-fill);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.dsh-img-pending-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Probe report & recovery/error notices. */
+.dsh-img-probe {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+}
+
+.dsh-img-probe-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.dsh-img-probe-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.dsh-img-probe-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.dsh-img-failed {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 0.5px solid var(--dsw-alias-state-warn-primary);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-state-warn-tertiary);
+}
+
+.dsh-img-failed-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dsw-alias-state-warn-label);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.dsh-img-failed-urls {
+  max-height: 68px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.dsh-img-failed-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dsh-img-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 0.5px solid var(--dsw-alias-state-error-primary);
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-state-error-secondary);
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12.5px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+/* Bottom studio composer dock. */
+.dsh-img-composer-wrap {
+  flex: none;
+  padding: 8px clamp(18px, 3vw, 32px) 18px;
+}
+
+.dsh-img-composer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 12px 14px 10px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+  transition: border-color 140ms ease;
+}
+
+.dsh-img-composer[data-focused='true'] {
+  border-color: var(--dsw-alias-border-l4);
+}
+
+.dsh-img-composer[data-dragging='true'] {
+  border-color: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-state-business-tertiary);
+}
+
+.dsh-img-drop-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px dashed var(--dsw-alias-state-business-primary);
+  border-radius: var(--dsw-radius-md);
+  color: var(--dsw-alias-state-business-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.dsh-img-refs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dsh-img-ref-item {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--dsw-radius-md);
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.dsh-img-ref-item img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.dsh-img-ref-remove {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  corner-shape: round;
+  background: rgba(15, 18, 24, 0.72);
+  color: #fff;
+  cursor: pointer;
+}
+
+.dsh-img-ref-remove:hover {
+  background: rgba(15, 18, 24, 0.9);
+}
+
+.dsh-img-prompt {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 54px;
+  max-height: 180px;
+  padding: 2px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+
+.dsh-img-prompt::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-img-neg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dsh-img-neg-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.dsh-img-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.dsh-img-adv-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+.dsh-img-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.dsh-img-field-label {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.dsh-img-select,
+.dsh-img-input-sm {
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 9px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 28px;
+  color-scheme: light;
+}
+
+[data-ds-dark-theme] .dsh-img-select,
+[data-ds-dark-theme] .dsh-img-input-sm {
+  color-scheme: dark;
+}
+
+.dsh-img-select option,
+.dsh-img-select optgroup {
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+}
+
+.dsh-img-select:hover:not(:disabled),
+.dsh-img-input-sm:hover:not(:disabled) {
+  border-color: var(--dsw-alias-border-l4);
+}
+
+.dsh-img-select:focus-visible,
+.dsh-img-input-sm:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+.dsh-img-select:disabled,
+.dsh-img-input-sm:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.dsh-img-adv-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.dsh-img-caps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.dsh-img-probe-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dsh-img-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.dsh-img-toolbar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dsh-img-toolbar-sep {
+  width: 0.5px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--dsw-alias-border-l2);
+}
+
+.dsh-img-model-select {
+  max-width: 230px;
+}
+
+.dsh-img-ratio-select {
+  max-width: 162px;
+}
+
+.dsh-img-file-input {
+  display: none;
+}
+
+.dsh-img-modal {
+  width: min(440px, 100%);
+}
+
+.dsh-img-modal-body {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* Fullscreen Lightbox. */
+.dsh-img-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  background: rgba(8, 10, 14, 0.86);
+  backdrop-filter: blur(12px);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.dsh-img-lb-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  flex: none;
+}
+
+.dsh-img-lb-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.78);
+  font-variant-numeric: tabular-nums;
+}
+
+.dsh-img-lb-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dsh-img-lb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border: 0.5px solid rgba(255, 255, 255, 0.2);
+  border-radius: var(--dsw-radius-md);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.92);
+  font-family: inherit;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.dsh-img-lb-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.dsh-img-lb-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 64px 16px;
+  cursor: zoom-out;
+}
+
+.dsh-img-lb-stage img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--dsw-radius-lg);
+  cursor: default;
+}
+
+.dsh-img-lb-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 0.5px solid rgba(255, 255, 255, 0.2);
+  border-radius: 50%;
+  corner-shape: round;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 20px;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.dsh-img-lb-arrow:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.dsh-img-lb-thumbs {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 20px 18px;
+  flex: none;
+}
+
+.dsh-img-lb-thumb {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 1.5px solid transparent;
+  border-radius: var(--dsw-radius-sm);
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+  opacity: 0.6;
+  cursor: pointer;
+  transition: opacity 120ms ease, border-color 120ms ease;
+}
+
+.dsh-img-lb-thumb[data-active='true'],
+.dsh-img-lb-thumb:hover {
+  opacity: 1;
+}
+
+.dsh-img-lb-thumb[data-active='true'] {
+  border-color: #fff;
+}
+
+.dsh-img-lb-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@keyframes dsh-img-shimmer {
+  0% { background-position: 180% 0; }
+  100% { background-position: -80% 0; }
+}
+
+@media (max-width: 780px) {
+  .dsh-img-rail {
+    flex-basis: 212px;
+  }
+
+  .dsh-img-samples {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .dsh-img-rail {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 30;
+    width: 248px;
+  }
+
+  .dsh-img-card-overlay {
+    opacity: 1;
+  }
+}
+
+@media (hover: none) {
+  .dsh-img-thread-del,
+  .dsh-img-card-overlay {
+    opacity: 1;
+  }
+}
+`
 
     /**
      * Accept a free-form ratio typed by the user, half-width or full-width colon.
@@ -185,23 +1551,45 @@ window.__ModuleLoader__.load({
       return width > 0 && height > 0 ? `${width}:${height}` : undefined
     }
 
-    /** Where the in-flight job id survives a page switch or a reload. */
-    const JOB_KEY = 'dsh-image-studio-job'
+    /** Convert an `a:b` aspect into a CSS `aspect-ratio` value bounded for preview ergonomics. */
+    function previewAspect(aspect) {
+      const match = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(String(aspect ?? ''))
+      if (match === null) return '1 / 1'
+      const w = Number(match[1])
+      const hVal = Number(match[2])
+      if (!(w > 0 && hVal > 0)) return '1 / 1'
+      const ratio = Math.min(2.2, Math.max(0.55, w / hVal))
+      return `${ratio.toFixed(3)} / 1`
+    }
 
-    /** Whether the next run continues from the previous result. */
-    const CHAIN_KEY = 'dsh-image-studio-chain'
+    /** Format an ISO timestamp into a compact localized short time. */
+    function formatShortTime(iso, lang) {
+      if (typeof iso !== 'string' || iso.length === 0) return ''
+      const date = new Date(iso)
+      if (Number.isNaN(date.getTime())) return ''
+      const now = new Date()
+      const sameDay = date.getFullYear() === now.getFullYear()
+        && date.getMonth() === now.getMonth()
+        && date.getDate() === now.getDate()
+      try {
+        return sameDay
+          ? date.toLocaleTimeString(lang === 'zh' ? 'zh-CN' : 'en-US', { hour: '2-digit', minute: '2-digit' })
+          : date.toLocaleDateString(lang === 'zh' ? 'zh-CN' : 'en-US', { month: 'numeric', day: 'numeric' })
+      } catch {
+        return ''
+      }
+    }
 
-    /** Whether a chained run resends the previous prompt. */
-    const CARRY_KEY = 'dsh-image-studio-carry'
-
-    /** Which conversation the page is showing. */
-    const THREAD_KEY = 'dsh-image-studio-thread'
+    /** Extract a clean filename for download attributes. */
+    function downloadFileName(image) {
+      const raw = String(image?.name ?? 'image.png')
+      const parts = raw.split('/')
+      return parts[parts.length - 1] || 'image.png'
+    }
 
     /**
      * Read one served image back into a data URL, so a finished picture can be
      * handed to the next run as a reference image.
-     * @param url - same-origin image URL.
-     * @returns the data URL, or undefined when the read failed.
      */
     async function imageToDataURL(url) {
       try {
@@ -219,12 +1607,19 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /**
-     * Poll one background job until it settles.
-     * @param jobId - the job to follow.
-     * @returns the finished record, or null when the job carries none.
-     */
-    async function awaitJob(jobId) {
+    /** Copy text to the clipboard safely. */
+    async function copyText(text) {
+      if (typeof text !== 'string' || text.length === 0) return false
+      try {
+        await navigator.clipboard.writeText(text)
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    /** Poll one background job until it settles. */
+    async function awaitJob(jobId, timeoutText) {
       for (let attempt = 0; attempt < 400; attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 1200))
         let body
@@ -238,7 +1633,6 @@ window.__ModuleLoader__.load({
         if (body.job.status === 'succeeded') return body.job.record ?? null
         if (body.job.status === 'failed') {
           const failure = new Error(body.job.error ?? 'generation failed')
-          // 上游已经把图烤出来了，只是没下下来：把直链带出去，页面可以手动重下
           if (Array.isArray(body.job.urls) && body.job.urls.length > 0) {
             failure.urls = body.job.urls
             failure.jobId = jobId
@@ -246,439 +1640,408 @@ window.__ModuleLoader__.load({
           throw failure
         }
       }
-      throw new Error(LANG === 'zh' ? '生成超时' : 'generation timed out')
+      throw new Error(timeoutText)
     }
 
-    /** Ratios the picker offers, in the user's preferred order. */
-    const PRESET_RATIOS = ['1:1', '4:3', '3:2', '16:9', '9:16', '4:5', '3:4', '2:3', '21:9']
+    /** One generated image card with hover action bar and clean metadata footer. */
+    function ImageCard({ image, t, onOpen, onEditImage }) {
+      const dims = image.actualWidth != null && image.actualHeight != null
+        ? `${image.actualWidth}×${image.actualHeight}`
+        : image.name
+      const sizeLabel = typeof image.bytes === 'number' && image.bytes > 0 ? fileSizeText(image.bytes) : ''
+      const fileName = downloadFileName(image)
 
-    /** Short use case shown beside each ratio in the picker. */
-    const RATIO_LABELS = {
-      '1:1': '正方形 · 头像帖子',
-      '4:3': '传统相机 · PPT',
-      '3:2': '单反画幅 · 6寸照',
-      '16:9': '宽屏 · 视频封面',
-      '9:16': '竖屏 · 短视频',
-      '4:5': '竖版帖子 · 满屏',
-      '3:4': '小红书竖图',
-      '2:3': '海报 · 竖版摄影',
-      '21:9': '超宽屏 · 电影感',
-    }
-
-    const controlStyle = {
-      boxSizing: 'border-box', padding: '6px 9px',
-      borderRadius: 8, fontSize: 12, fontFamily: 'inherit',
-      color: 'var(--dsw-alias-label-primary)',
-      background: 'var(--dsw-alias-bg-layer-1)',
-      border: '1px solid var(--dsw-alias-border-l1)',
-      outline: 'none',
-    }
-
-    /** One label above a composer control. */
-    function Field(props) {
-      return h('label', {
-        style: {
-          display: 'flex', flexDirection: 'column', gap: 5,
-          fontSize: 11, color: 'var(--dsw-alias-label-secondary)',
-        },
-      }, h('span', null, props.label), props.children)
-    }
-
-    /** Quiet button used across the header and run rows. */
-    function GhostButton(props) {
-      return h('button', {
-        type: 'button',
-        onClick: props.onClick,
-        disabled: props.disabled,
-        title: props.title,
-        style: {
-          padding: '5px 10px', borderRadius: 8, fontSize: 12, fontFamily: 'inherit',
-          cursor: props.disabled ? 'default' : 'pointer',
-          color: 'var(--dsw-alias-label-primary)',
-          background: 'transparent',
-          border: '1px solid var(--dsw-alias-border-l1)',
-          whiteSpace: 'nowrap',
-          ...props.style,
-        },
-      }, props.children)
-    }
-
-    /** One generated image, click to open it full screen. */
-    function ImageCard(props) {
-      const image = props.image
-      return h('figure', {
-        style: {
-          margin: 0, borderRadius: 12, overflow: 'hidden',
-          border: '1px solid var(--dsw-alias-border-l1)',
-          background: 'var(--dsw-alias-bg-layer-1)',
-          display: 'flex', flexDirection: 'column',
-          transition: 'box-shadow 140ms ease, transform 140ms ease',
-        },
-      },
-        h('button', {
-          type: 'button',
-          onClick: props.onOpen,
-          style: {
-            display: 'block', padding: 0, border: 'none', background: 'transparent',
-            cursor: 'zoom-in', lineHeight: 0,
+      return h('figure', { className: 'dsh-img-card' },
+        h('div', { className: 'dsh-img-card-stage' },
+          h('button', {
+            type: 'button',
+            className: 'dsh-img-card-zoom',
+            'aria-label': t('zoom'),
+            onClick: onOpen,
           },
-        },
-          h('img', {
-            src: image.url, alt: '', loading: 'lazy',
-            style: { display: 'block', width: '100%', height: 'auto', maxHeight: 520, objectFit: 'contain' },
-          })),
-        h('figcaption', {
-          style: {
-            display: 'flex', alignItems: 'center', gap: 10, padding: '7px 10px',
-            fontSize: 10.5, color: 'var(--dsw-alias-label-secondary)',
-            borderTop: '1px solid var(--dsw-alias-border-l1)',
-          },
-        },
-          h('span', {
-            style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-          }, image.actualWidth === null || image.actualWidth === undefined
-            ? image.name
-            : `${image.actualWidth}×${image.actualHeight}`),
+            h('img', { src: image.url, alt: '', loading: 'lazy' })),
+          h('div', { className: 'dsh-img-card-overlay' },
+            h(Tooltip, { label: t('zoom'), side: 'top', portal: true },
+              h('button', {
+                type: 'button',
+                className: 'dsh-img-overlay-btn',
+                'aria-label': t('zoom'),
+                onClick: onOpen,
+              }, h(IconFullscreenOutlineRegular, { size: 15 }))),
+            h(Tooltip, { label: t('continueEdit'), side: 'top', portal: true },
+              h('button', {
+                type: 'button',
+                className: 'dsh-img-overlay-btn',
+                'aria-label': t('continueEdit'),
+                onClick: onEditImage,
+              }, h(IconEditOutlineRegular, { size: 15 }))),
+            h(Tooltip, { label: t('download'), side: 'top', portal: true },
+              h('a', {
+                href: image.url,
+                download: fileName,
+                className: 'dsh-img-overlay-btn',
+                'aria-label': t('download'),
+              }, h(IconDownloadOutlineRegular, { size: 15 }))),
+            h(Tooltip, { label: t('open'), side: 'top', portal: true },
+              h('a', {
+                href: image.url,
+                target: '_blank',
+                rel: 'noreferrer',
+                className: 'dsh-img-overlay-btn',
+                'aria-label': t('open'),
+              }, h(IconRightUpOutlineRegular, { size: 15 }))))),
+        h('figcaption', { className: 'dsh-img-card-foot' },
+          h('span', { className: 'dsh-img-card-dims' }, sizeLabel ? `${dims} · ${sizeLabel}` : dims),
           h('a', {
-            href: image.url, target: '_blank', rel: 'noreferrer',
-            style: { color: 'var(--dsw-alias-brand-primary)', textDecoration: 'none', flex: '0 0 auto' },
-          }, props.openLabel)))
+            href: image.url,
+            download: fileName,
+            className: 'dsh-img-card-link',
+          }, t('download'))))
     }
 
-    /**
-     * Full-screen viewer with keyboard navigation.
-     * @param props - `{ images, index, onClose, onStep }`.
-     * @returns the overlay.
-     */
-    function Lightbox(props) {
-      const images = props.images
-      const index = props.index
-      const close = props.onClose
-      const step = props.onStep
-
+    /** Fullscreen Lightbox with keyboard navigation, download, edit-from-image, and thumbnails. */
+    function Lightbox({ images, index, record, t, onClose, onStep, onJump, onEditImage }) {
       useEffect(() => {
         const onKey = (event) => {
-          if (event.key === 'Escape') close()
-          else if (event.key === 'ArrowRight') step(1)
-          else if (event.key === 'ArrowLeft') step(-1)
+          if (event.key === 'Escape') onClose()
+          else if (event.key === 'ArrowRight') onStep(1)
+          else if (event.key === 'ArrowLeft') onStep(-1)
         }
         window.addEventListener('keydown', onKey)
         return () => window.removeEventListener('keydown', onKey)
-      }, [close, step])
+      }, [onClose, onStep])
 
       const image = images[index]
       if (image === undefined) return null
-
-      const arrow = (direction, label, glyph) => h('button', {
-        type: 'button',
-        onClick: (event) => { event.stopPropagation(); step(direction) },
-        title: label,
-        style: {
-          position: 'absolute', top: '50%', transform: 'translateY(-50%)',
-          [direction > 0 ? 'right' : 'left']: 18,
-          width: 40, height: 40, borderRadius: '50%', cursor: 'pointer',
-          border: 'none', background: 'rgba(255,255,255,0.16)', color: '#fff',
-          fontSize: 18, lineHeight: 1, fontFamily: 'inherit',
-        },
-      }, glyph)
+      const dims = image.actualWidth != null && image.actualHeight != null
+        ? `${image.actualWidth}×${image.actualHeight}`
+        : ''
+      const fileName = downloadFileName(image)
 
       return h('div', {
-        onClick: close,
-        role: 'presentation',
-        style: {
-          position: 'fixed', inset: 0, zIndex: 9999,
-          background: 'rgba(0,0,0,0.84)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          padding: 28, cursor: 'zoom-out',
-        },
+        className: 'dsh-img-lightbox',
+        role: 'dialog',
+        'aria-modal': true,
+        'aria-label': t('zoom'),
       },
-        h('img', {
-          src: image.url, alt: '',
-          onClick: (event) => event.stopPropagation(),
-          style: {
-            maxWidth: '92vw', maxHeight: '86vh', objectFit: 'contain',
-            borderRadius: 10, boxShadow: '0 16px 60px rgba(0,0,0,0.55)',
-          },
-        }),
-        images.length > 1 ? arrow(-1, 'prev', '‹') : null,
-        images.length > 1 ? arrow(1, 'next', '›') : null,
-        h('div', {
-          style: {
-            position: 'absolute', bottom: 16, left: '50%', transform: 'translateX(-50%)',
-            fontSize: 11.5, color: 'rgba(255,255,255,0.72)',
-            fontVariantNumeric: 'tabular-nums',
-          },
-        }, `${index + 1} / ${images.length}`))
+        h('div', { className: 'dsh-img-lb-top' },
+          h('div', { className: 'dsh-img-lb-info' },
+            h('span', null, `${index + 1} / ${images.length}`),
+            dims ? h('span', null, dims) : null,
+            record?.model ? h('span', null, record.model) : null),
+          h('div', { className: 'dsh-img-lb-actions' },
+            record !== undefined
+              ? h('button', {
+                type: 'button',
+                className: 'dsh-img-lb-btn',
+                onClick: () => { onEditImage(record, index); onClose() },
+              }, h(IconEditOutlineRegular, { size: 14 }), t('continueEdit'))
+              : null,
+            h('a', {
+              href: image.url,
+              download: fileName,
+              className: 'dsh-img-lb-btn',
+            }, h(IconDownloadOutlineRegular, { size: 14 }), t('download')),
+            h('a', {
+              href: image.url,
+              target: '_blank',
+              rel: 'noreferrer',
+              className: 'dsh-img-lb-btn',
+            }, h(IconRightUpOutlineRegular, { size: 14 }), t('open')),
+            h('button', {
+              type: 'button',
+              className: 'dsh-img-lb-btn',
+              'aria-label': t('close'),
+              onClick: onClose,
+            }, h(IconCloseOutlineRegular, { size: 14 })))),
+        h('div', { className: 'dsh-img-lb-stage', onClick: onClose },
+          h('img', {
+            src: image.url,
+            alt: '',
+            onClick: (event) => event.stopPropagation(),
+          }),
+          images.length > 1
+            ? h('button', {
+              type: 'button',
+              className: 'dsh-img-lb-arrow',
+              style: { left: 16 },
+              'aria-label': 'Previous',
+              onClick: (event) => { event.stopPropagation(); onStep(-1) },
+            }, '‹')
+            : null,
+          images.length > 1
+            ? h('button', {
+              type: 'button',
+              className: 'dsh-img-lb-arrow',
+              style: { right: 16 },
+              'aria-label': 'Next',
+              onClick: (event) => { event.stopPropagation(); onStep(1) },
+            }, '›')
+            : null),
+        images.length > 1
+          ? h('div', { className: 'dsh-img-lb-thumbs' },
+            images.map((item, pos) => h('button', {
+              key: pos,
+              type: 'button',
+              className: 'dsh-img-lb-thumb',
+              'data-active': pos === index ? 'true' : undefined,
+              onClick: () => onJump(pos),
+            }, h('img', { src: item.url, alt: '' }))))
+          : null)
     }
 
-    /**
-     * The report row a capability probe produces: what the relay discloses
-     * about the model, and what it really renders for each requested size.
-     * @param props - `{ probe }`.
-     * @returns the report row.
-     */
-    function ProbeCard(props) {
-      const probe = props.probe
+    /** Model capability probe report card. */
+    function ProbeCard({ probe, t }) {
       const attempts = Array.isArray(probe.attempts) ? probe.attempts : []
-      const mono = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }
-      return h('div', {
-        style: {
-          display: 'flex', flexDirection: 'column', gap: 8,
-          borderRadius: 12, padding: '11px 13px',
-          background: 'var(--dsw-alias-bg-layer-1)',
-          border: '1px solid var(--dsw-alias-border-l1)',
-        },
-      },
-        h('div', {
-          style: {
-            display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap',
-            fontSize: 11, color: 'var(--dsw-alias-label-secondary)',
-          },
-        },
-          h('span', {
-            style: { color: 'var(--dsw-alias-brand-primary)', fontWeight: 600, fontSize: 12 },
-          }, `${t.text('probe')} · ${probe.provider}/${probe.model}`),
-          h('span', null, probe.baseURL),
-          h('span', null, probe.protocol),
-          h('span', null, `${t.text('catalogModels')} ${probe.modelCount ?? '—'}`),
-          h('span', null, `${t.text('endpoints')} ${probe.endpointTypes === null ? '—' : probe.endpointTypes.join(' / ')}`),
-          probe.catalogError === null
-            ? null
-            : h('span', { style: { color: 'var(--dsw-alias-state-warn-primary)' } },
-              String(probe.catalogError).slice(0, 160)),
+      return h('div', { className: 'dsh-img-probe' },
+        h('div', { className: 'dsh-img-probe-head' },
+          h(Tag, { tone: 'info' }, `${t('probe')} · ${probe.provider}/${probe.model}`),
+          probe.protocol ? h(Tag, { tone: 'neutral' }, probe.protocol) : null,
+          h('span', null, `${t('catalogModels')} ${probe.modelCount ?? '—'}`),
+          h('span', null, `${t('endpoints')} ${probe.endpointTypes === null ? '—' : probe.endpointTypes.join(' / ')}`),
+          probe.baseURL ? h('span', null, probe.baseURL) : null,
+          probe.catalogError !== null
+            ? h(Tag, { tone: 'warning' }, String(probe.catalogError).slice(0, 120))
+            : null,
           probe.catalogEntry === null && probe.catalogError === null
-            ? h('span', { style: { color: 'var(--dsw-alias-state-warn-primary)' } }, t.text('noCatalog'))
+            ? h(Tag, { tone: 'warning' }, t('noCatalog'))
             : null),
         attempts.length === 0
+          ? h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } }, t('probeHint'))
+          : h('div', { className: 'dsh-img-probe-rows' },
+            attempts.map((attempt) => h('div', { key: attempt.size, className: 'dsh-img-probe-row' },
+              h('span', { style: { minWidth: 108 } }, `${t('requested')} ${attempt.size}`),
+              h(Tag, { tone: attempt.status === 200 ? 'success' : 'danger' }, String(attempt.status)),
+              h('span', { style: { minWidth: 118 } },
+                attempt.actualWidth === null
+                  ? '—'
+                  : `${t('actual')} ${attempt.actualWidth}×${attempt.actualHeight}`),
+              h('span', { style: { minWidth: 64, color: 'var(--dsw-alias-label-tertiary)' } }, `${attempt.ms}ms`),
+              attempt.error === null
+                ? null
+                : h('span', {
+                  style: { flex: 1, color: 'var(--dsw-alias-state-error-primary)', wordBreak: 'break-word' },
+                }, attempt.error.slice(0, 160))))))
+    }
+
+    /** One completed generation turn: user prompt bubble + gallery stage + metadata/action bar. */
+    function RunRow({ record, t, onReuse, onContinue, onCopyPrompt, onOpen }) {
+      if (record.kind === 'probe') return h(ProbeCard, { probe: record.probe, t })
+      const images = Array.isArray(record.images) ? record.images : []
+      const modeLabel = record.mode === 'edit' || record.mode === 'image-to-image'
+        ? t('modeI2I')
+        : t('modeT2I')
+
+      return h('article', { className: 'dsh-img-turn' },
+        h('div', { className: 'dsh-img-bubble-row' },
+          h('div', { className: 'dsh-img-bubble-wrap' },
+            h('div', { className: 'dsh-img-bubble' }, record.prompt))),
+        images.length > 0
           ? h('div', {
-            style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary)' },
-          }, LANG === 'zh'
-            ? '想测实际出图尺寸，点「测尺寸 ×3」，每一次都是真实调用'
-            : 'Press "Test sizes ×3" to render three swatches; each call is real')
-          : h('div', {
-            style: { display: 'flex', flexDirection: 'column', gap: 4, ...mono, fontSize: 11.5 },
-          }, attempts.map((attempt) => h('div', {
-            key: attempt.size,
-            style: { display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'baseline' },
-          },
-            h('span', { style: { minWidth: 96 } }, `${t.text('requested')} ${attempt.size}`),
-            h('span', {
-              style: {
-                minWidth: 52,
-                color: attempt.status === 200
-                  ? 'var(--dsw-alias-state-success-primary)'
-                  : 'var(--dsw-alias-state-error-primary)',
-              },
-            }, String(attempt.status)),
-            h('span', { style: { minWidth: 118 } },
-              attempt.actualWidth === null
-                ? '—'
-                : `${t.text('actual')} ${attempt.actualWidth}×${attempt.actualHeight}`),
-            h('span', { style: { minWidth: 62 } }, `${attempt.ms}ms`),
-            attempt.error === null
-              ? null
-              : h('span', {
-                style: { flex: 1, color: 'var(--dsw-alias-state-error-primary)', wordBreak: 'break-word' },
-              }, attempt.error.slice(0, 160))))))
+            className: 'dsh-img-gallery',
+            'data-single': images.length === 1 ? 'true' : undefined,
+          }, images.map((image, index) => h(ImageCard, {
+            key: index,
+            image,
+            t,
+            onOpen: () => onOpen(record, images, index),
+            onEditImage: () => onContinue(record, index),
+          })))
+          : null,
+        h('div', { className: 'dsh-img-turn-bar' },
+          h('div', { className: 'dsh-img-turn-meta' },
+            h(Tag, { tone: 'info' }, record.model),
+            record.aspect ? h(Tag, { tone: 'neutral' }, record.aspect) : null,
+            h('span', null, modeLabel),
+            record.width && record.height ? h('span', null, `${record.width}×${record.height}`) : null,
+            record.seed !== null && record.seed !== undefined ? h('span', null, `seed ${record.seed}`) : null,
+            h('span', null, `${t('elapsed')} ${((record.elapsedMs ?? 0) / 1000).toFixed(1)}s`)),
+          h('div', { className: 'dsh-img-turn-actions' },
+            images.length > 0
+              ? h(Button, {
+                variant: 'outline',
+                size: 'sm',
+                icon: h(IconEditOutlineRegular, { size: 14 }),
+                onClick: () => onContinue(record, 0),
+              }, t('continueEdit'))
+              : null,
+            h(Button, {
+              variant: 'ghost',
+              size: 'sm',
+              icon: h(IconRefreshOutlineRegular, { size: 14 }),
+              onClick: () => onReuse(record),
+            }, t('reuse')),
+            h(Tooltip, { label: t('copyPrompt'), side: 'top', portal: true },
+              h(Button, {
+                variant: 'ghost',
+                size: 'sm',
+                'aria-label': t('copyPrompt'),
+                icon: h(IconCopyOutlineRegular, { size: 14 }),
+                onClick: () => onCopyPrompt(record.prompt),
+              })))))
     }
 
-    /** One generated run, laid out as a conversation turn. */
-    function RunRow(props) {
-      const record = props.record
-      if (record.kind === 'probe') return h(ProbeCard, { probe: record.probe })
-      return h('div', {
-        style: { display: 'flex', flexDirection: 'column', gap: 9 },
-      },
-        h('div', {
-          style: {
-            display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap',
-            fontSize: 11, color: 'var(--dsw-alias-label-secondary)',
-          },
-        },
-          h('span', {
-            style: {
-              display: 'inline-flex', alignItems: 'center', gap: 6,
-              padding: '2px 9px', borderRadius: 999,
-              color: 'var(--dsw-alias-brand-primary)',
-              border: '1px solid var(--dsw-alias-border-l1)',
-              background: 'var(--dsw-alias-bg-layer-1)',
-            },
-          }, `${record.providerName ?? record.provider}/${record.model}`),
-          h('span', null, `${record.protocol} · ${record.mode}`),
-          h('span', null, `${record.width}×${record.height}`),
-          record.aspect === undefined ? null : h('span', null, record.aspect),
-          record.seed === null || record.seed === undefined ? null : h('span', null, `seed ${record.seed}`),
-          h('span', null, `${t.text('elapsed')} ${((record.elapsedMs ?? 0) / 1000).toFixed(1)}s`),
-          h('span', { style: { flex: 1 } }),
-          h(GhostButton, { onClick: () => props.onContinue(record) }, t.text('continueEdit')),
-          h(GhostButton, { onClick: () => props.onReuse(record) }, t.text('reuse'))),
-        h('div', {
-          style: {
-            padding: '9px 12px', borderRadius: 10,
-            background: 'var(--dsw-alias-bg-layer-1)',
-            border: '1px solid var(--dsw-alias-border-l1)',
-            fontSize: 12.5, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-          },
-        }, record.prompt),
-        h('div', {
-          style: {
-            display: 'grid', gap: 12,
-            gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
-          },
-        }, (record.images ?? []).map((image, index) => h(ImageCard, {
-          key: index,
-          image,
-          openLabel: t.text('open'),
-          onOpen: () => props.onOpen(record.images, index),
-        }))))
-    }
-
-    /**
-     * The prompt as a right-aligned message, shown the moment it is sent so the
-     * text leaves the composer instead of waiting there for the result.
-     * @param props - `{ record }`.
-     * @returns the message bubble.
-     */
-    function UserBubble(props) {
-      const record = props.record
+    /** Right-aligned prompt bubble shown immediately on submission. */
+    function UserBubble({ record }) {
       const meta = [record.providerName ?? record.provider, record.model, record.aspect, record.resolution]
         .filter((part) => typeof part === 'string' && part.length > 0)
         .join(' · ')
-      return h('div', { style: { display: 'flex', justifyContent: 'flex-end' } },
-        h('div', {
-          style: {
-            maxWidth: '78%', display: 'flex', flexDirection: 'column',
-            gap: 5, alignItems: 'flex-end',
-          },
-        },
-          h('div', {
-            style: {
-              padding: '9px 13px', borderRadius: '14px 14px 4px 14px',
-              background: 'var(--dsw-alias-bg-layer-2)',
-              border: '1px solid var(--dsw-alias-border-l1)',
-              fontSize: 13, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-              color: 'var(--dsw-alias-label-primary)',
-            },
-          }, record.prompt),
-          h('div', {
-            style: { fontSize: 10.5, color: 'var(--dsw-alias-label-secondary)' },
-          }, meta)))
+      return h('div', { className: 'dsh-img-bubble-row' },
+        h('div', { className: 'dsh-img-bubble-wrap' },
+          h('div', { className: 'dsh-img-bubble' }, record.prompt),
+          meta ? h('div', { className: 'dsh-img-bubble-meta' }, meta) : null))
     }
 
-    /**
-     * The placeholder that occupies the result's seat while the run is running.
-     * @param props - `{ startedAt }`.
-     * @returns the pending card.
-     */
-    function PendingCard(props) {
-      const seconds = Math.max(0, Math.floor((Date.now() - props.startedAt) / 1000))
-      return h('div', {
-        style: {
-          borderRadius: 12, overflow: 'hidden',
-          border: '1px solid var(--dsw-alias-border-l1)',
-          background: 'var(--dsw-alias-bg-layer-1)',
-          display: 'flex', flexDirection: 'column',
-        },
-      },
+    /** Aspect-aware skeleton placeholder while a generation job is running. */
+    function PendingCard({ pending, t }) {
+      const seconds = Math.max(0, Math.floor((Date.now() - pending.startedAt) / 1000))
+      return h('div', { className: 'dsh-img-pending', role: 'status' },
         h('div', {
-          style: {
-            height: 190,
-            backgroundImage:
-              'linear-gradient(100deg, transparent 18%, var(--dsw-alias-bg-layer-2) 46%, transparent 74%)',
-            backgroundSize: '240% 100%',
-            backgroundRepeat: 'no-repeat',
-            animation: 'dsh-image-studio-shimmer 1.5s ease-in-out infinite',
-          },
-        }),
-        h('div', {
-          style: {
-            display: 'flex', alignItems: 'center', gap: 9,
-            padding: '9px 12px', fontSize: 12,
-            color: 'var(--dsw-alias-label-secondary)',
-            borderTop: '1px solid var(--dsw-alias-border-l1)',
-          },
+          className: 'dsh-img-pending-canvas',
+          style: { aspectRatio: previewAspect(pending.aspect) },
         },
-          h('span', {
-            style: {
-              width: 13, height: 13, borderRadius: '50%',
-              border: '2px solid var(--dsw-alias-border-l2)',
-              borderTopColor: 'var(--dsw-alias-brand-primary)',
-              display: 'inline-block', animation: 'dsh-image-studio-spin 0.8s linear infinite',
-            },
-          }),
-          h('span', null, `${t.text('generating')}…`),
-          h('span', {
-            style: { marginLeft: 'auto', fontVariantNumeric: 'tabular-nums' },
-          }, `${seconds}s`)))
+          h('div', { className: 'dsh-img-pending-label' },
+            h(StateDot, { state: 'ongoing', size: 14 }),
+            h('span', null, `${t('generatingBanner')}…`))),
+        h('div', { className: 'dsh-img-pending-foot' },
+          h('span', null, [pending.model, pending.aspect, pending.resolution].filter(Boolean).join(' · ')),
+          h('span', null, `${seconds}s`)))
     }
 
-    /**
-     * 上游出图了但没下下来的那张：给一条直链 + 一个「手动重下」。
-     * @param props - `{ failed, retrying, onRetry, onCopy, copied }`.
-     */
-    function FailedCard(props) {
-      const target = props.failed
-      if (target === null) return null
-      const count = Array.isArray(target.urls) ? target.urls.length : 0
-      return h('div', {
-        style: {
-          borderRadius: 12, padding: '12px 14px',
-          border: '1px dashed var(--dsw-alias-state-warn-primary)',
-          background: 'var(--dsw-alias-bg-layer-1)',
-          display: 'flex', flexDirection: 'column', gap: 9,
-        },
-      },
-        h('div', {
-          style: { fontSize: 12.5, lineHeight: 1.6, color: 'var(--dsw-alias-label-primary)' },
-        }, `${t.text('retryHint')}（${count} 条直链）`),
-        h('div', {
-          style: {
-            fontSize: 11, lineHeight: 1.5, maxHeight: 60, overflow: 'hidden',
-            color: 'var(--dsw-alias-label-secondary)', wordBreak: 'break-all',
-            fontFamily: 'ui-monospace, Menlo, Consolas, monospace',
-          },
-        }, target.urls.join('\n')),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-          h(GhostButton, {
-            onClick: () => props.onRetry(target),
-            disabled: props.retrying,
-          }, props.retrying ? `${t.text('retrying')}…` : t.text('retryDownload')),
-          h(GhostButton, { onClick: () => props.onCopy(target.urls) },
-            props.copied ? t.text('copied') : t.text('copyLinks'))))
+    /** Recovery card when upstream produced direct image URLs but local download was interrupted. */
+    function FailedCard({ failed, retrying, copied, t, onRetry, onCopy }) {
+      if (failed === null) return null
+      const count = Array.isArray(failed.urls) ? failed.urls.length : 0
+      return h('div', { className: 'dsh-img-failed', role: 'alert' },
+        h('div', { className: 'dsh-img-failed-title' },
+          h(IconWarningOutlineRegular, { size: 16 }),
+          h('span', null, `${t('retryHint')}（${t('retryLinkCount', { n: count })}）`)),
+        h('div', { className: 'dsh-img-failed-urls' }, failed.urls.join('\n')),
+        h('div', { className: 'dsh-img-failed-actions' },
+          h(Button, {
+            variant: 'primary',
+            size: 'sm',
+            disabled: retrying,
+            icon: retrying ? h(StateDot, { state: 'ongoing', size: 13 }) : h(IconDownloadOutlineRegular, { size: 14 }),
+            onClick: () => onRetry(failed),
+          }, retrying ? t('retrying') : t('retryDownload')),
+          h(Button, {
+            variant: 'outline',
+            size: 'sm',
+            icon: h(copied ? IconCheckOutlineRegular : IconCopyOutlineRegular, { size: 14 }),
+            onClick: () => onCopy(failed.urls),
+          }, copied ? t('copied') : t('copyLinks'))))
     }
 
-    /** The blank state shown before the first run. */
-    function EmptyState() {
-      return h('div', {
-        style: {
-          flex: 1, display: 'flex', flexDirection: 'column',
-          alignItems: 'center', justifyContent: 'center', gap: 12,
-          minHeight: 260,
-        },
+    /** Welcome canvas shown on a fresh session before any images are generated. */
+    function EmptyState({ t, onPickPrompt }) {
+      const samples = [
+        { tag: t('sample1Tag'), text: t('sample1Text') },
+        { tag: t('sample2Tag'), text: t('sample2Text') },
+        { tag: t('sample3Tag'), text: t('sample3Text') },
+        { tag: t('sample4Tag'), text: t('sample4Text') },
+      ]
+      return h('section', { className: 'dsh-img-empty', 'aria-labelledby': 'dsh-img-empty-title' },
+        h('div', { className: 'dsh-img-empty-icon', 'aria-hidden': true },
+          h(IconSparkleRegular, { size: 26 })),
+        h('h2', { id: 'dsh-img-empty-title' }, t('emptyTitle')),
+        h('p', { className: 'dsh-img-empty-sub' }, t('emptyBody')),
+        h('div', { className: 'dsh-img-samples' },
+          samples.map((sample, index) => h('button', {
+            key: index,
+            type: 'button',
+            className: 'dsh-img-sample',
+            onClick: () => onPickPrompt(sample.text),
+          },
+            h(Tag, { tone: 'neutral' }, sample.tag),
+            h('span', { className: 'dsh-img-sample-text' }, sample.text)))),
+        h('div', { className: 'dsh-img-tips' },
+          h('span', { className: 'dsh-img-tip' }, t('emptyTipPaste')),
+          h('span', { className: 'dsh-img-tip' }, t('emptyTipDrop')),
+          h('span', { className: 'dsh-img-tip' }, t('emptyTipEnter'))))
+    }
+
+    /** Left visual session rail. */
+    function ThreadRail({
+      threads, threadId, collapsed, imageModelCount, lang, t,
+      onSelect, onCreate, onRequestDelete, onRefresh,
+    }) {
+      const hasCurrent = threads.some((row) => row.id === threadId)
+      const list = hasCurrent
+        ? threads
+        : [{ id: threadId, title: t('newThreadName'), count: 0, lastImage: null, updatedAt: null, draft: true }, ...threads]
+
+      return h('aside', {
+        className: 'dsh-img-rail',
+        'data-collapsed': collapsed ? 'true' : undefined,
+        'aria-label': t('threadsTitle'),
       },
-        h('div', {
-          style: {
-            width: 58, height: 58, borderRadius: 18,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            border: '1px solid var(--dsw-alias-border-l1)',
-            background: 'var(--dsw-alias-bg-layer-1)',
-            color: 'var(--dsw-alias-label-secondary)',
-          },
-        },
-          h('svg', {
-            width: 24, height: 24, viewBox: '0 0 24 24', fill: 'none',
-            stroke: 'currentColor', strokeWidth: 1.6,
-            strokeLinecap: 'round', strokeLinejoin: 'round',
-            'aria-hidden': true,
-          },
-            h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 3 }),
-            h('circle', { cx: 8.5, cy: 9.5, r: 1.5 }),
-            h('path', { d: 'M4 17.5l4.6-4.2 3.2 2.9 2.6-2.4 5.6 5.2' }))),
-        h('div', {
-          style: { fontSize: 13, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' },
-        }, t.text('emptyTitle')),
-        h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary)' } },
-          t.text('emptyBody')))
+        h('header', { className: 'dsh-img-rail-head' },
+          h('h1', { id: 'dsh-img-studio-title', className: 'dsh-img-rail-title' }, t('title')),
+          h(Tooltip, { label: t('newThread'), side: 'bottom', portal: true },
+            h(Button, {
+              variant: 'ghost',
+              size: 'sm',
+              icon: h(IconPlusOutlineRegular, { size: 16 }),
+              'aria-label': t('newThread'),
+              onClick: onCreate,
+            }))),
+        h('div', { className: 'dsh-img-rail-subhead' },
+          h('span', null, t('threadsTitle')),
+          h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 } },
+            h('span', { className: 'dsh-img-rail-count' }, String(threads.length)),
+            h(Tooltip, { label: t('refresh'), side: 'bottom', portal: true },
+              h(Button, {
+                variant: 'ghost',
+                size: 'sm',
+                icon: h(IconRefreshOutlineRegular, { size: 13 }),
+                'aria-label': t('refresh'),
+                onClick: onRefresh,
+              })))),
+        h('div', { className: 'dsh-img-rail-scroll' },
+          list.length === 0
+            ? h('p', { className: 'dsh-img-rail-empty' }, t('threadsEmpty'))
+            : h('ul', { className: 'dsh-img-thread-list' },
+              list.map((row) => {
+                const selected = row.id === threadId
+                const shortTime = formatShortTime(row.updatedAt, lang)
+                const meta = row.draft
+                  ? t('newThreadName')
+                  : [t('threadTurns', { n: row.count }), shortTime].filter(Boolean).join(' · ')
+                return h('li', {
+                  key: row.id,
+                  className: 'dsh-img-thread-row',
+                  'data-selected': selected ? 'true' : undefined,
+                },
+                  h('button', {
+                    type: 'button',
+                    className: 'dsh-img-thread-btn',
+                    'aria-pressed': selected,
+                    onClick: () => onSelect(row.id),
+                  },
+                    h('span', { className: 'dsh-img-thread-thumb', 'aria-hidden': true },
+                      row.lastImage
+                        ? h('img', { src: row.lastImage, alt: '', loading: 'lazy' })
+                        : h(IconSparkleRegular, { size: 16 })),
+                    h('span', { className: 'dsh-img-thread-info' },
+                      h('span', { className: 'dsh-img-thread-name' }, row.title),
+                      h('span', { className: 'dsh-img-thread-meta' }, meta))),
+                  !row.draft
+                    ? h(Tooltip, { label: t('deleteThread'), side: 'right', portal: true },
+                      h(Button, {
+                        variant: 'ghost',
+                        size: 'sm',
+                        className: 'dsh-img-thread-del',
+                        icon: h(IconTrashOutlineRegular, { size: 14 }),
+                        'aria-label': t('deleteThread'),
+                        onClick: () => onRequestDelete(row),
+                      }))
+                    : null)
+              }))),
+        h('p', { className: 'dsh-img-rail-foot' },
+          imageModelCount > 0
+            ? t('railModelsReady', { n: imageModelCount })
+            : t('railNoModels')))
     }
 
     /** The initial form state. */
@@ -698,13 +2061,13 @@ window.__ModuleLoader__.load({
       references: [],
     }
 
-    /** The whole page: a scrolling run stream above one composer at the bottom. */
+    /** Main Image Studio workspace page. */
     function ImageStudioPage() {
+      const { lang, t } = useStudioLocale()
       const [catalog, setCatalog] = useState(null)
       const [form, setForm] = useState(initialState)
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState(null)
-      /** 上游已出图但没下下来的那次任务：{ id, urls, thread } */
       const [failed, setFailed] = useState(null)
       const [retrying, setRetrying] = useState(false)
       const [copied, setCopied] = useState(false)
@@ -713,14 +2076,16 @@ window.__ModuleLoader__.load({
         try { return localStorage.getItem(THREAD_KEY) ?? 'main' } catch { return 'main' }
       })
       const [threads, setThreads] = useState([])
-      const [confirmDelete, setConfirmDelete] = useState(false)
+      const [deleteTarget, setDeleteTarget] = useState(null)
+      const [railCollapsed, setRailCollapsed] = useState(false)
       const [viewer, setViewer] = useState(null)
-      /** Which conversation the stream currently reflects. */
       const activeThreadRef = useRef(threadId)
       const [showAdvanced, setShowAdvanced] = useState(false)
       const [showNegative, setShowNegative] = useState(false)
       const [probing, setProbing] = useState(false)
       const [focused, setFocused] = useState(false)
+      const [dragging, setDragging] = useState(false)
+      const dragDepthRef = useRef(0)
       const [pending, setPending] = useState(null)
       const [chain, setChain] = useState(() => {
         try { return localStorage.getItem(CHAIN_KEY) !== 'off' } catch { return true }
@@ -735,7 +2100,6 @@ window.__ModuleLoader__.load({
 
       const patch = useCallback((next) => { setForm((current) => ({ ...current, ...next })) }, [])
 
-      /** Whether the stream should keep following new content. */
       const stickRef = useRef(true)
 
       const scrollToBottom = useCallback(() => {
@@ -744,12 +2108,19 @@ window.__ModuleLoader__.load({
         node.scrollTop = node.scrollHeight
       }, [])
 
-      /** Follow only while the reader is already near the bottom. */
       const onStreamScroll = useCallback(() => {
         const node = streamRef.current
         if (node === null) return
         stickRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 90
       }, [])
+
+      // Keep textarea height comfortable as the prompt grows.
+      useEffect(() => {
+        const el = promptRef.current
+        if (el === null) return
+        el.style.height = 'auto'
+        el.style.height = `${Math.min(180, Math.max(54, el.scrollHeight))}px`
+      }, [form.prompt])
 
       const loadCatalog = useCallback(async () => {
         setError(null)
@@ -779,7 +2150,7 @@ window.__ModuleLoader__.load({
           const response = await fetch(`${API}/threads`, { credentials: 'include' })
           const body = await response.json()
           if (body.ok) setThreads(Array.isArray(body.threads) ? body.threads : [])
-        } catch { /* the list keeps what it has */ }
+        } catch { /* keep current list */ }
       }, [])
 
       const loadHistory = useCallback(async (thread) => {
@@ -795,7 +2166,7 @@ window.__ModuleLoader__.load({
           const items = Array.isArray(body.items) ? [...body.items].reverse() : []
           setRecords(items)
           requestAnimationFrame(scrollToBottom)
-        } catch { /* the stream keeps what it has */ }
+        } catch { /* keep current stream */ }
       }, [scrollToBottom])
 
       useEffect(() => { void loadCatalog() }, [loadCatalog])
@@ -805,66 +2176,68 @@ window.__ModuleLoader__.load({
         void loadHistory(threadId)
       }, [threadId, loadHistory])
 
-      /**
-       * Show another conversation. A run already in flight keeps going on the
-       * Host; its result lands in its own conversation.
-       * @param id - conversation to display.
-       */
       const switchThread = useCallback((id) => {
         if (id === threadId) return
-        try { localStorage.setItem(THREAD_KEY, id) } catch { /* the choice stays in memory */ }
+        try { localStorage.setItem(THREAD_KEY, id) } catch { /* stay in memory */ }
+        stickRef.current = true
         setRecords([])
         setPending(null)
+        setFailed(null)
         setBusy(false)
         setError(null)
         setThreadId(id)
       }, [threadId])
 
-      /** Start a fresh conversation; it joins the list after its first image. */
       const newThread = useCallback(() => {
         const id = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
-        try { localStorage.setItem(THREAD_KEY, id) } catch { /* the choice stays in memory */ }
+        try { localStorage.setItem(THREAD_KEY, id) } catch { /* stay in memory */ }
+        stickRef.current = true
         setRecords([])
         setPending(null)
+        setFailed(null)
         setBusy(false)
         setError(null)
         setThreadId(id)
         promptRef.current?.focus()
       }, [])
 
-      /** Archive the current conversation out of the picker. */
-      const archiveThread = useCallback(async () => {
-        setConfirmDelete(false)
+      const confirmDeleteThread = useCallback(async () => {
+        if (deleteTarget === null) return
+        const targetId = deleteTarget.id
+        setDeleteTarget(null)
         try {
           const response = await fetch(`${API}/thread/delete`, {
             method: 'POST',
             credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: threadId }),
+            body: JSON.stringify({ id: targetId }),
           })
           const body = await response.json()
           if (!body.ok) throw new Error(body.error?.message ?? 'delete failed')
-          const remaining = threads.filter((row) => row.id !== threadId)
-          const next = remaining.length > 0 ? remaining[0].id : 'main'
-          try { localStorage.setItem(THREAD_KEY, next) } catch { /* the choice stays in memory */ }
-          setRecords([])
-          setPending(null)
-          setBusy(false)
-          setThreadId(next)
+          const remaining = threads.filter((row) => row.id !== targetId)
+          if (targetId === threadId) {
+            const next = remaining.length > 0 ? remaining[0].id : 'main'
+            try { localStorage.setItem(THREAD_KEY, next) } catch { /* stay in memory */ }
+            setRecords([])
+            setPending(null)
+            setFailed(null)
+            setBusy(false)
+            setThreadId(next)
+          }
           void loadThreads()
+          showToast(t('toastThreadDeleted'))
         } catch (failure) {
           setError(failure instanceof Error ? failure.message : String(failure))
         }
-      }, [threadId, threads, loadThreads])
+      }, [deleteTarget, threadId, threads, loadThreads, t])
 
-      // Keep the pending card's elapsed counter moving while a run is in flight.
       useEffect(() => {
         if (pending === null) return undefined
         const timer = setInterval(() => setTick((value) => value + 1), 1000)
         return () => clearInterval(timer)
       }, [pending])
 
-      // A run started before a reload finishes on the Host; pick it back up.
+      // Pick up an in-flight job started before a page switch or reload.
       useEffect(() => {
         const raw = localStorage.getItem(JOB_KEY)
         if (raw === null) return
@@ -873,7 +2246,7 @@ window.__ModuleLoader__.load({
         if (typeof saved?.jobId !== 'string') { localStorage.removeItem(JOB_KEY); return }
         if (typeof saved.thread === 'string' && saved.thread.length > 0) {
           setThreadId(saved.thread)
-          try { localStorage.setItem(THREAD_KEY, saved.thread) } catch { /* the choice stays in memory */ }
+          try { localStorage.setItem(THREAD_KEY, saved.thread) } catch { /* stay in memory */ }
         }
         setBusy(true)
         setPending({
@@ -887,7 +2260,7 @@ window.__ModuleLoader__.load({
         })
         void (async () => {
           try {
-            const record = await awaitJob(saved.jobId)
+            const record = await awaitJob(saved.jobId, t('errTimeout'))
             if (record !== null) {
               setRecords((current) => current.some((row) => row.id === record.id)
                 ? current
@@ -896,6 +2269,9 @@ window.__ModuleLoader__.load({
             }
           } catch (failure) {
             setError(failure instanceof Error ? failure.message : String(failure))
+            if (Array.isArray(failure?.urls) && failure.urls.length > 0) {
+              setFailed({ id: failure.jobId ?? null, urls: failure.urls, thread: saved.thread ?? 'main' })
+            }
           } finally {
             localStorage.removeItem(JOB_KEY)
             setBusy(false)
@@ -903,7 +2279,7 @@ window.__ModuleLoader__.load({
             requestAnimationFrame(scrollToBottom)
           }
         })()
-      }, [scrollToBottom, loadThreads])
+      }, [scrollToBottom, loadThreads, t])
 
       const modelGroups = useMemo(() => {
         const rows = catalog?.providers ?? []
@@ -920,13 +2296,19 @@ window.__ModuleLoader__.load({
         }
       }, [catalog])
 
+      const allModels = useMemo(
+        () => [...modelGroups.image, ...modelGroups.other],
+        [modelGroups],
+      )
       const currentModel = `${form.providerId}::${form.model}`
-      const currentKnown = [...modelGroups.image, ...modelGroups.other].some((row) => row.value === currentModel)
+      const selectedModelInfo = useMemo(
+        () => allModels.find((row) => row.value === currentModel),
+        [allModels, currentModel],
+      )
+      const currentKnown = selectedModelInfo !== undefined
 
-      /** What the selected model accepts; everything stays open while unknown. */
       const caps = useMemo(() => {
-        const found = [...modelGroups.image, ...modelGroups.other].find((row) => row.value === currentModel)
-        return found?.capabilities ?? {
+        return selectedModelInfo?.capabilities ?? {
           family: 'unknown',
           resolutions: ['1K', '1.5K', '2K', '4K'],
           fixedResolution: null,
@@ -937,14 +2319,12 @@ window.__ModuleLoader__.load({
           negativePrompt: true,
           quality: true,
           outputFormat: true,
-          /** Unknown models are assumed to accept references. */
           edit: true,
           maxCount: 4,
           notes: [],
         }
-      }, [modelGroups, currentModel])
+      }, [selectedModelInfo])
 
-      // Keep the form inside what the model accepts whenever the model changes.
       useEffect(() => {
         setForm((current) => {
           const next = { ...current }
@@ -964,11 +2344,6 @@ window.__ModuleLoader__.load({
         })
       }, [caps])
 
-      /**
-       * Turn dropped, pasted, or picked files into reference images.
-       * @param files - candidate files, filtered to image types.
-       * @returns the new reference list.
-       */
       const addReferences = useCallback(async (files) => {
         const images = [...files].filter((file) => file !== null && String(file.type).startsWith('image/'))
         if (images.length === 0) return
@@ -985,11 +2360,6 @@ window.__ModuleLoader__.load({
         setForm((current) => ({ ...current, references: [...current.references, ...encoded].slice(0, 4) }))
       }, [])
 
-      /**
-       * Paste a screenshot straight into the prompt box: any image on the
-       * clipboard becomes a reference image instead of pasting its file name.
-       * @param event - the textarea paste event.
-       */
       const onPaste = useCallback((event) => {
         const clipboard = event.clipboardData
         if (clipboard === undefined || clipboard === null) return
@@ -1000,7 +2370,6 @@ window.__ModuleLoader__.load({
             if (file !== null) files.push(file)
           }
         }
-        // Firefox exposes the payload as plain files rather than items.
         if (files.length === 0) {
           for (const file of [...(clipboard.files ?? [])]) {
             if (String(file.type).startsWith('image/')) files.push(file)
@@ -1011,8 +2380,27 @@ window.__ModuleLoader__.load({
         void addReferences(files)
       }, [addReferences])
 
-      /** Accept an image dragged onto the prompt box. */
+      const onDragEnter = useCallback((event) => {
+        if (event.dataTransfer === undefined || event.dataTransfer === null) return
+        event.preventDefault()
+        dragDepthRef.current += 1
+        setDragging(true)
+      }, [])
+
+      const onDragLeave = useCallback((event) => {
+        event.preventDefault()
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+        if (dragDepthRef.current === 0) setDragging(false)
+      }, [])
+
+      const onDragOver = useCallback((event) => {
+        if (event.dataTransfer === undefined || event.dataTransfer === null) return
+        event.preventDefault()
+      }, [])
+
       const onDrop = useCallback((event) => {
+        dragDepthRef.current = 0
+        setDragging(false)
         const transfer = event.dataTransfer
         if (transfer === undefined || transfer === null) return
         const files = [...(transfer.files ?? [])]
@@ -1021,40 +2409,29 @@ window.__ModuleLoader__.load({
         void addReferences(files)
       }, [addReferences])
 
-      const onDragOver = useCallback((event) => {
-        if (event.dataTransfer === undefined || event.dataTransfer === null) return
-        event.preventDefault()
-      }, [])
-
-      /** Flip the chain switch and remember it across reloads. */
       const toggleChain = useCallback(() => {
         setChain((current) => {
           const next = !current
-          try { localStorage.setItem(CHAIN_KEY, next ? 'on' : 'off') } catch { /* the switch stays in memory */ }
+          try { localStorage.setItem(CHAIN_KEY, next ? 'on' : 'off') } catch { /* stay in memory */ }
           return next
         })
       }, [])
 
-      /** Flip the carry-prompt switch and remember it across reloads. */
       const toggleCarry = useCallback(() => {
         setCarry((current) => {
           const next = !current
-          try { localStorage.setItem(CARRY_KEY, next ? 'on' : 'off') } catch { /* the switch stays in memory */ }
+          try { localStorage.setItem(CARRY_KEY, next ? 'on' : 'off') } catch { /* stay in memory */ }
           return next
         })
       }, [])
 
-      /**
-       * Take one finished picture and set the composer up to edit it: the same
-       * model and size, the old prompt in place, that image as the reference.
-       * @param record - the run to continue from.
-       */
-      const continueFrom = useCallback(async (record) => {
-        const image = Array.isArray(record.images) ? record.images[0] : undefined
+      const continueFrom = useCallback(async (record, imageIndex = 0) => {
+        const images = Array.isArray(record.images) ? record.images : []
+        const image = images[imageIndex] ?? images[0]
         if (image === undefined) return
         const dataURL = await imageToDataURL(image.url)
         if (dataURL === undefined) {
-          setError(LANG === 'zh' ? '读回上一张图失败' : 'could not read that image back')
+          setError(t('errReadRef'))
           return
         }
         const preset = PRESET_RATIOS.includes(record.aspect)
@@ -1071,13 +2448,12 @@ window.__ModuleLoader__.load({
           outputFormat: record.outputFormat ?? 'png',
           references: [dataURL],
         }))
-        // The old wording is already in the box, so carrying it again would double it.
         setCarry(false)
-        try { localStorage.setItem(CARRY_KEY, 'off') } catch { /* the switch stays in memory */ }
+        try { localStorage.setItem(CARRY_KEY, 'off') } catch { /* stay in memory */ }
+        showToast(t('toastLoadedRef'))
         promptRef.current?.focus()
-      }, [])
+      }, [t])
 
-      /** Drop one reference image by its position. */
       const removeReference = useCallback((index) => {
         setForm((current) => ({
           ...current,
@@ -1088,7 +2464,7 @@ window.__ModuleLoader__.load({
       const submit = useCallback(async () => {
         if (busy) return
         if (form.prompt.trim().length === 0) {
-          setError(LANG === 'zh' ? '先写提示词' : 'write a prompt first')
+          setError(t('errPromptEmpty'))
           promptRef.current?.focus()
           return
         }
@@ -1096,8 +2472,6 @@ window.__ModuleLoader__.load({
         const aspect = parseRatio(form.customAspect) ?? form.aspect
         let sentReferences = [...form.references]
         let carriedFrom
-        // Chained runs carry the previous picture as their reference, unless the
-        // composer already holds one.
         if (sentReferences.length === 0 && chain) {
           const previous = [...records].reverse()
             .find((row) => Array.isArray(row.images) && row.images.length > 0)
@@ -1109,18 +2483,16 @@ window.__ModuleLoader__.load({
             }
           }
         }
-        // "Carry prompt" resends the previous wording ahead of the new request,
-        // which is what keeps a chained edit anchored to the same subject.
         const effectivePrompt = carriedFrom !== undefined && carry
           && typeof carriedFrom.prompt === 'string' && carriedFrom.prompt.length > 0
           ? `${carriedFrom.prompt}\n\n${
-            LANG === 'zh' ? '在此基础上修改：' : 'Change from here: '}${sentPrompt}`
+            lang === 'zh' ? '在此基础上修改：' : 'Change from here: '}${sentPrompt}`
           : sentPrompt
+        stickRef.current = true
         setBusy(true)
         setError(null)
         setFailed(null)
         const submittingThread = threadId
-        // The prompt leaves the composer at once and becomes a message in the stream.
         setPending({
           prompt: effectivePrompt,
           provider: form.providerId,
@@ -1130,7 +2502,6 @@ window.__ModuleLoader__.load({
           resolution: form.resolution,
           startedAt: Date.now(),
         })
-        // Both the text and the references leave the composer at once.
         setForm((current) => ({ ...current, prompt: '', references: [] }))
         requestAnimationFrame(scrollToBottom)
         try {
@@ -1158,7 +2529,6 @@ window.__ModuleLoader__.load({
           if (!body.ok) throw new Error(body.error?.message ?? 'generation failed')
           const jobId = body.job?.id
           if (typeof jobId !== 'string') throw new Error('generation job was not accepted')
-          // Remembered so a page switch or reload picks the same run back up.
           localStorage.setItem(JOB_KEY, JSON.stringify({
             jobId,
             thread: submittingThread,
@@ -1170,7 +2540,7 @@ window.__ModuleLoader__.load({
             resolution: form.resolution,
             startedAt: Date.now(),
           }))
-          const record = await awaitJob(jobId)
+          const record = await awaitJob(jobId, t('errTimeout'))
           localStorage.removeItem(JOB_KEY)
           if (record !== null && activeThreadRef.current === submittingThread) {
             setRecords((current) => current.some((row) => row.id === record.id)
@@ -1185,13 +2555,11 @@ window.__ModuleLoader__.load({
         } catch (failure) {
           if (activeThreadRef.current === submittingThread) {
             setError(failure instanceof Error ? failure.message : String(failure))
-            // 上游已出图、只是没下下来：给出「手动重下」，不重跑生成
             if (Array.isArray(failure?.urls) && failure.urls.length > 0) {
               setFailed({ id: failure.jobId ?? null, urls: failure.urls, thread: submittingThread })
             }
           }
           localStorage.removeItem(JOB_KEY)
-          // Hand the text and the references back so nothing is lost.
           setForm((current) => ({
             ...current,
             prompt: current.prompt.length === 0 ? sentPrompt : current.prompt,
@@ -1203,12 +2571,8 @@ window.__ModuleLoader__.load({
             setPending(null)
           }
         }
-      }, [form, scrollToBottom, busy, catalog, chain, records, threadId, loadThreads])
+      }, [form, scrollToBottom, busy, catalog, chain, carry, lang, records, threadId, loadThreads, t])
 
-      /**
-       * 重拉上游直链：不重新生成，只把图下到磁盘、写进历史。
-       * @param target - `{ id, urls, thread }`，来自失败任务。
-       */
       const retryDownload = useCallback(async (target) => {
         if (target === null || retrying) return
         setRetrying(true)
@@ -1246,16 +2610,18 @@ window.__ModuleLoader__.load({
         }
       }, [retrying, threadId, loadThreads, scrollToBottom])
 
-      /** 复制失败任务的直链，一行一条。 */
-      const copyFailedLinks = useCallback((urls) => {
+      const copyFailedLinks = useCallback(async (urls) => {
         const text = (Array.isArray(urls) ? urls : []).join('\n')
-        if (text.length === 0) return
-        try {
-          void navigator.clipboard.writeText(text)
+        if (await copyText(text)) {
           setCopied(true)
-          setTimeout(() => setCopied(false), 1200)
-        } catch { /* 剪贴板不可用时忽略 */ }
-      }, [])
+          showToast(t('toastLinksCopied'))
+          setTimeout(() => setCopied(false), 1400)
+        }
+      }, [t])
+
+      const copyPromptText = useCallback(async (text) => {
+        if (await copyText(text)) showToast(t('toastPromptCopied'))
+      }, [t])
 
       const reuse = useCallback((record) => {
         const preset = PRESET_RATIOS.includes(record.aspect)
@@ -1272,8 +2638,9 @@ window.__ModuleLoader__.load({
           count: record.count ?? 1,
           outputFormat: record.outputFormat ?? 'png',
         }))
+        showToast(t('toastReused'))
         promptRef.current?.focus()
-      }, [])
+      }, [t])
 
       const runProbe = useCallback(async (withSizes) => {
         setProbing(true)
@@ -1302,12 +2669,6 @@ window.__ModuleLoader__.load({
         }
       }, [form.providerId, form.model, scrollToBottom])
 
-      /**
-       * Enter sends, Shift+Enter breaks the line, and an IME composition
-       * session is left alone so picking a Chinese candidate never fires a run.
-       * @param event - the textarea or single-line key event.
-       * @param allowNewline - whether Shift+Enter keeps its default newline.
-       */
       const onKeyDown = useCallback((event, allowNewline) => {
         if (event.key !== 'Enter') return
         if (event.nativeEvent?.isComposing === true) return
@@ -1322,481 +2683,444 @@ window.__ModuleLoader__.load({
         void submit()
       }, [submit])
 
+      const pickSamplePrompt = useCallback((text) => {
+        patch({ prompt: text })
+        requestAnimationFrame(() => promptRef.current?.focus())
+      }, [patch])
+
+      const refreshAll = useCallback(() => {
+        void loadCatalog()
+        void loadHistory(threadId)
+        void loadThreads()
+      }, [loadCatalog, loadHistory, loadThreads, threadId])
+
       const protocols = catalog?.protocols ?? []
-      const ratios = catalog?.ratios ?? ['1:1']
-      const resolutions = catalog?.resolutions ?? ['1K']
+      const ratioLabels = RATIO_LABELS[lang] ?? RATIO_LABELS.zh
+      const activeThread = threads.find((row) => row.id === threadId)
+      const activeTitle = activeThread?.title ?? t('newThreadName')
+      const imageTurnCount = records.filter((row) => row.kind !== 'probe').length
 
-      const composer = h('div', {
-        style: { flex: '0 0 auto', padding: '10px 18px 16px' },
-      },
-        h('div', {
-          onPaste,
-          onDrop,
-          onDragOver,
-          style: {
-            maxWidth: 1040, margin: '0 auto',
-            borderRadius: 16, padding: '12px 14px',
-            background: 'var(--dsw-alias-bg-layer-1)',
-            border: `1px solid ${focused ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l1)'}`,
-            boxShadow: focused ? '0 3px 14px rgba(0,0,0,0.10)' : '0 2px 10px rgba(0,0,0,0.06)',
-            transition: 'border-color 120ms ease, box-shadow 120ms ease',
-            display: 'flex', flexDirection: 'column', gap: 9,
-          },
-        },
-          form.references.length > 0
-            ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-              form.references.map((src, index) => h('div', {
-                key: index,
-                style: {
-                  position: 'relative', width: 52, height: 52, borderRadius: 8, overflow: 'hidden',
-                  border: '1px solid var(--dsw-alias-border-l1)',
-                },
-              },
-                h('img', { src, alt: '', style: { width: '100%', height: '100%', objectFit: 'cover' } }),
-                h('button', {
-                  type: 'button',
-                  onClick: () => removeReference(index),
-                  title: t.text('clearImage'),
-                  'aria-label': t.text('clearImage'),
-                  style: {
-                    position: 'absolute', top: 0, right: 0, width: 22, height: 22,
-                    padding: 0, border: 'none', cursor: 'pointer',
-                    borderRadius: '0 0 0 8px', background: 'rgba(0,0,0,0.5)',
-                    color: '#fff', fontSize: 13, lineHeight: '22px', fontFamily: 'inherit',
-                  },
-                }, '×'))),
-              h(GhostButton, { onClick: () => patch({ references: [] }) }, t.text('clearImage')),
-              caps.edit ? null : h('span', {
-                style: { fontSize: 11, color: 'var(--dsw-alias-state-warn-primary)' },
-              }, t.text('limitedEdit')))
-            : null,
+      return h('section', { className: 'dsh-img-page', 'aria-labelledby': 'dsh-img-studio-title' },
+        h(ThreadRail, {
+          threads,
+          threadId,
+          collapsed: railCollapsed,
+          imageModelCount: modelGroups.image.length,
+          lang,
+          t,
+          onSelect: switchThread,
+          onCreate: newThread,
+          onRequestDelete: (row) => setDeleteTarget(row),
+          onRefresh: refreshAll,
+        }),
 
-          h('textarea', {
-            ref: promptRef,
-            value: form.prompt,
-            onChange: (event) => patch({ prompt: event.target.value }),
-            onKeyDown: (event) => onKeyDown(event, true),
-            onFocus: () => setFocused(true),
-            onBlur: () => setFocused(false),
-            placeholder: t.text('promptHint'),
-            rows: 3,
-            style: {
-              width: '100%', boxSizing: 'border-box', resize: 'vertical',
-              padding: '4px 2px', border: 'none', outline: 'none', background: 'transparent',
-              fontSize: 14, lineHeight: 1.6, fontFamily: 'inherit',
-              color: 'var(--dsw-alias-label-primary)',
-            },
-          }),
-
-          showNegative
-            ? h('input', {
-              value: form.negativePrompt,
-              onChange: (event) => patch({ negativePrompt: event.target.value }),
-              onKeyDown: (event) => onKeyDown(event, false),
-              placeholder: t.text('negativeHint'),
-              style: { ...controlStyle, width: '100%' },
-            })
-            : null,
-
-          showAdvanced
-            ? h('div', {
-              style: {
-                display: 'grid', gap: 10, padding: '10px 0 2px',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-                borderTop: '1px dashed var(--dsw-alias-border-l1)',
-              },
-            },
-              h(Field, { label: t.text('protocol') },
-                h('select', {
-                  value: form.protocol,
-                  onChange: (event) => patch({ protocol: event.target.value }),
-                  style: controlStyle,
-                }, protocols.map((row) => h('option', { key: row.id, value: row.id },
-                  row.id === 'auto' ? t.text('autoProtocol') : row.label)))),
-              h(Field, { label: t.text('customRatio') },
-                caps.allowCustomAspect
-                  ? h('input', {
-                    value: form.customAspect,
-                    onChange: (event) => patch({ customAspect: event.target.value }),
-                    placeholder: '16:9',
-                    style: { ...controlStyle, width: '100%' },
-                  })
-                  : h('input', {
-                    value: t.text('fixedByModel'),
-                    disabled: true,
-                    style: { ...controlStyle, width: '100%', opacity: 0.6 },
+        h('main', { className: 'dsh-img-pane' },
+          h('header', { className: 'dsh-img-pane-head' },
+            h('div', { className: 'dsh-img-pane-head-inner' },
+              h('div', { className: 'dsh-img-pane-left' },
+                h(Tooltip, { label: t('toggleRail'), side: 'bottom', portal: true },
+                  h(Button, {
+                    variant: 'ghost',
+                    size: 'sm',
+                    icon: h(IconPanelLeftOutlineRegular, { size: 16 }),
+                    'aria-label': t('toggleRail'),
+                    onClick: () => setRailCollapsed((v) => !v),
                   })),
-              h(Field, { label: t.text('seed') },
-                h('input', {
-                  value: caps.seed ? form.seed : '',
-                  onChange: (event) => patch({ seed: event.target.value }),
-                  placeholder: caps.seed ? 'random' : t.text('unsupported'),
-                  disabled: !caps.seed,
-                  inputMode: 'numeric',
-                  style: { ...controlStyle, opacity: caps.seed ? 1 : 0.5 },
-                })),
-              caps.quality
-                ? h(Field, { label: t.text('quality') },
-                  h('select', {
-                    value: form.quality,
-                    onChange: (event) => patch({ quality: event.target.value }),
-                    style: controlStyle,
-                  },
-                    h('option', { value: '' }, '—'),
-                    ['low', 'medium', 'high'].map((value) => h('option', { key: value, value }, value))))
-                : null,
-              caps.outputFormat
-                ? h(Field, { label: t.text('format') },
-                  h('select', {
-                    value: form.outputFormat,
-                    onChange: (event) => patch({ outputFormat: event.target.value }),
-                    style: controlStyle,
-                  }, ['png', 'jpeg', 'webp'].map((value) => h('option', { key: value, value }, value))))
-                : null,
-              h('div', {
-                style: {
-                  gridColumn: '1 / -1', display: 'flex', gap: 8,
-                  flexWrap: 'wrap', paddingTop: 2,
-                },
-              },
-                h(GhostButton, { onClick: () => { void runProbe(false) }, disabled: probing },
-                  t.text('probeMeta')),
-                h(GhostButton, { onClick: () => { void runProbe(true) }, disabled: probing },
-                  probing ? t.text('probing') : t.text('probeSizes'))))
-            : null,
-
-          caps.notes.length === 0
-            ? null
-            : h('div', {
-              style: {
-                display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'baseline',
-                fontSize: 11, color: 'var(--dsw-alias-label-secondary)', paddingTop: 2,
-              },
-            },
-              h('span', { style: { color: 'var(--dsw-alias-brand-primary)' } }, t.text('modelCaps')),
-              h('span', null, caps.notes.join(' · '))),
+                h('h2', { className: 'dsh-img-pane-title' }, activeTitle),
+                imageTurnCount > 0
+                  ? h(Tag, { tone: 'neutral' }, t('threadTurns', { n: imageTurnCount }))
+                  : null),
+              h('div', { className: 'dsh-img-pane-right' },
+                selectedModelInfo !== undefined
+                  ? h(Tag, { tone: selectedModelInfo.hasKey ? 'info' : 'warning' },
+                    selectedModelInfo.hasKey
+                      ? selectedModelInfo.label
+                      : `${selectedModelInfo.label} · ${t('noKey')}`)
+                  : null,
+                h(Button, {
+                  variant: 'outline',
+                  size: 'sm',
+                  icon: h(IconPlusOutlineRegular, { size: 14 }),
+                  onClick: newThread,
+                }, t('newThread'))))),
 
           h('div', {
-            style: {
-              display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-              borderTop: '1px solid var(--dsw-alias-border-l1)', paddingTop: 9,
-            },
+            ref: streamRef,
+            className: 'dsh-img-stream',
+            onScroll: onStreamScroll,
           },
-            // Touch devices have no Ctrl+V, so the picker stays as a button.
-            h('button', {
-              type: 'button',
-              onClick: () => fileInput.current?.click(),
-              title: t.text('addImage'),
-              'aria-label': t.text('addImage'),
-              style: {
-                width: 34, height: 34, borderRadius: 10, flex: '0 0 auto',
-                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                cursor: 'pointer', padding: 0,
-                color: 'var(--dsw-alias-label-secondary)',
-                background: 'transparent',
-                border: '1px dashed var(--dsw-alias-border-l2)',
-              },
-            },
-              h('svg', {
-                width: 17, height: 17, viewBox: '0 0 24 24', fill: 'none',
-                stroke: 'currentColor', strokeWidth: 1.7,
-                strokeLinecap: 'round', strokeLinejoin: 'round',
-                'aria-hidden': true,
-              },
-                h('path', { d: 'M12 15.5V4' }),
-                h('path', { d: 'M8 7.5l4-3.5 4 3.5' }),
-                h('path', { d: 'M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3' }))),
-            h('input', {
-              ref: fileInput,
-              type: 'file',
-              accept: 'image/*',
-              multiple: true,
-              onChange: (event) => {
-                void addReferences([...(event.target.files ?? [])])
-                event.target.value = ''
-              },
-              style: { display: 'none' },
-            }),
-
-            h('select', {
-              value: currentKnown ? currentModel : '',
-              onChange: (event) => {
-                const [providerId, model] = event.target.value.split('::')
-                patch({ providerId: providerId ?? '', model: model ?? '' })
-              },
-              title: t.text('model'),
-              style: { ...controlStyle, maxWidth: 240 },
-            },
-              currentKnown ? null : h('option', { value: '' }, t.text('noModel')),
-              modelGroups.image.length > 0
-                ? h('optgroup', { label: t.text('imageModels') },
-                  modelGroups.image.map((row) => h('option', { key: row.value, value: row.value },
-                    `${row.label} · ${row.hint}${row.hasKey ? '' : ` · ${t.text('noKey')}`}`)))
+            h('div', { className: 'dsh-img-stream-inner' },
+              records.length === 0 && pending === null
+                ? h(EmptyState, { t, onPickPrompt: pickSamplePrompt })
                 : null,
-              modelGroups.other.length > 0
-                ? h('optgroup', { label: t.text('otherModels') },
-                  modelGroups.other.map((row) => h('option', { key: row.value, value: row.value },
-                    `${row.label} · ${row.hint}`)))
-                : null),
+              records.map((record) => h(RunRow, {
+                key: record.id,
+                record,
+                t,
+                onReuse: reuse,
+                onContinue: continueFrom,
+                onCopyPrompt: copyPromptText,
+                onOpen: (rec, images, index) => setViewer({ record: rec, images, index }),
+              })),
+              pending !== null ? h(UserBubble, { record: pending }) : null,
+              pending !== null ? h(PendingCard, { pending, t }) : null,
+              h(FailedCard, {
+                failed,
+                retrying,
+                copied,
+                t,
+                onRetry: retryDownload,
+                onCopy: copyFailedLinks,
+              }),
+              error !== null
+                ? h('div', { className: 'dsh-img-error', role: 'alert' },
+                  h('span', null, error),
+                  h(Button, {
+                    variant: 'ghost',
+                    size: 'sm',
+                    'aria-label': t('close'),
+                    icon: h(IconCloseOutlineRegular, { size: 14 }),
+                    onClick: () => setError(null),
+                  }))
+                : null)),
 
-            h('select', {
-              value: parseRatio(form.customAspect) ?? form.aspect,
-              onChange: (event) => patch({ aspect: event.target.value, customAspect: '' }),
-              title: t.text('ratio'),
-              style: { ...controlStyle, minWidth: 108 },
+          h('div', { className: 'dsh-img-composer-wrap' },
+            h('div', {
+              className: 'dsh-img-composer',
+              'data-focused': focused ? 'true' : undefined,
+              'data-dragging': dragging ? 'true' : undefined,
+              onPaste,
+              onDragEnter,
+              onDragLeave,
+              onDragOver,
+              onDrop,
             },
-              caps.allowCustomAspect
-                && parseRatio(form.customAspect) !== undefined
-                && !caps.aspects.includes(parseRatio(form.customAspect))
-                ? h('option', { value: parseRatio(form.customAspect) },
-                  `${parseRatio(form.customAspect)} · ${t.text('customRatio')}`)
+              dragging ? h('div', { className: 'dsh-img-drop-banner' }, t('dropHint')) : null,
+
+              form.references.length > 0
+                ? h('div', { className: 'dsh-img-refs' },
+                  form.references.map((src, index) => h('div', { key: index, className: 'dsh-img-ref-item' },
+                    h('img', { src, alt: '' }),
+                    h('button', {
+                      type: 'button',
+                      className: 'dsh-img-ref-remove',
+                      title: t('removeImage'),
+                      'aria-label': t('removeImage'),
+                      onClick: () => removeReference(index),
+                    }, h(IconCloseOutlineRegular, { size: 11 })))),
+                  h(Tag, { tone: 'neutral' }, `${t('reference')} ${form.references.length}/4`),
+                  h(Button, {
+                    variant: 'ghost',
+                    size: 'sm',
+                    onClick: () => patch({ references: [] }),
+                  }, t('clearImage')),
+                  !caps.edit ? h(Tag, { tone: 'warning' }, t('limitedEdit')) : null)
                 : null,
-              caps.aspects.map((value) => h('option', { key: value, value },
-                RATIO_LABELS[value] === undefined ? value : `${value}  ${RATIO_LABELS[value]}`))),
 
-            h('select', {
-              value: form.resolution,
-              onChange: (event) => patch({ resolution: event.target.value }),
-              title: t.text('resolution'),
-              disabled: caps.resolutions.length === 1,
-              style: { ...controlStyle, opacity: caps.resolutions.length === 1 ? 0.6 : 1 },
-            }, caps.resolutions.map((value) => h('option', { key: value, value }, value))),
+              h('textarea', {
+                ref: promptRef,
+                className: 'dsh-img-prompt',
+                value: form.prompt,
+                placeholder: t('promptHint'),
+                'aria-label': t('prompt'),
+                rows: 2,
+                onChange: (event) => patch({ prompt: event.target.value }),
+                onKeyDown: (event) => onKeyDown(event, true),
+                onFocus: () => setFocused(true),
+                onBlur: () => setFocused(false),
+              }),
 
-            h(GhostButton, {
-              onClick: () => setShowAdvanced((value) => !value),
-              style: { padding: '6px 10px' },
-            }, showAdvanced ? t.text('collapse') : t.text('advanced')),
+              showNegative && caps.negativePrompt
+                ? h('div', { className: 'dsh-img-neg-row' },
+                  h(Tag, { tone: 'neutral' }, t('negative')),
+                  h(Input, {
+                    className: 'dsh-img-neg-input',
+                    value: form.negativePrompt,
+                    placeholder: t('negativeHint'),
+                    'aria-label': t('negativeLabel'),
+                    onChange: (event) => patch({ negativePrompt: event.target.value }),
+                    onKeyDown: (event) => onKeyDown(event, false),
+                  }))
+                : null,
 
-            h(GhostButton, {
-              onClick: toggleChain,
-              title: t.text('chainHint'),
-              style: {
-                padding: '6px 10px',
-                borderStyle: chain ? 'solid' : 'dashed',
-                color: chain ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)',
-              },
-            }, chain ? t.text('chain') : t.text('chainOff')),
+              showAdvanced
+                ? h('div', { className: 'dsh-img-advanced' },
+                  h('div', { className: 'dsh-img-adv-grid' },
+                    h('label', { className: 'dsh-img-field' },
+                      h('span', { className: 'dsh-img-field-label' }, t('protocol')),
+                      h('select', {
+                        className: 'dsh-img-select',
+                        value: form.protocol,
+                        onChange: (event) => patch({ protocol: event.target.value }),
+                      }, protocols.map((row) => h('option', { key: row.id, value: row.id },
+                        row.id === 'auto' ? t('autoProtocol') : row.label)))),
+                    h('label', { className: 'dsh-img-field' },
+                      h('span', { className: 'dsh-img-field-label' }, t('customRatio')),
+                      h('input', {
+                        className: 'dsh-img-input-sm',
+                        value: caps.allowCustomAspect ? form.customAspect : t('fixedByModel'),
+                        placeholder: '16:9',
+                        disabled: !caps.allowCustomAspect,
+                        onChange: (event) => patch({ customAspect: event.target.value }),
+                      })),
+                    h('label', { className: 'dsh-img-field' },
+                      h('span', { className: 'dsh-img-field-label' }, t('seed')),
+                      h('input', {
+                        className: 'dsh-img-input-sm',
+                        value: caps.seed ? form.seed : '',
+                        placeholder: caps.seed ? t('seedPlaceholder') : t('unsupported'),
+                        disabled: !caps.seed,
+                        inputMode: 'numeric',
+                        onChange: (event) => patch({ seed: event.target.value }),
+                      })),
+                    caps.quality
+                      ? h('label', { className: 'dsh-img-field' },
+                        h('span', { className: 'dsh-img-field-label' }, t('quality')),
+                        h('select', {
+                          className: 'dsh-img-select',
+                          value: form.quality,
+                          onChange: (event) => patch({ quality: event.target.value }),
+                        },
+                          h('option', { value: '' }, '—'),
+                          ['low', 'medium', 'high'].map((value) => h('option', { key: value, value }, value))))
+                      : null,
+                    caps.outputFormat
+                      ? h('label', { className: 'dsh-img-field' },
+                        h('span', { className: 'dsh-img-field-label' }, t('format')),
+                        h('select', {
+                          className: 'dsh-img-select',
+                          value: form.outputFormat,
+                          onChange: (event) => patch({ outputFormat: event.target.value }),
+                        }, ['png', 'jpeg', 'webp'].map((value) => h('option', { key: value, value }, value))))
+                      : null),
+                  h('div', { className: 'dsh-img-adv-foot' },
+                    h('div', { className: 'dsh-img-caps' },
+                      caps.notes.length > 0 ? h(Tag, { tone: 'neutral' }, t('modelCaps')) : null,
+                      caps.notes.length > 0 ? h('span', null, caps.notes.join(' · ')) : null),
+                    h('div', { className: 'dsh-img-probe-actions' },
+                      h(Button, {
+                        variant: 'outline',
+                        size: 'sm',
+                        disabled: probing,
+                        onClick: () => { void runProbe(false) },
+                      }, t('probeMeta')),
+                      h(Button, {
+                        variant: 'outline',
+                        size: 'sm',
+                        disabled: probing,
+                        onClick: () => { void runProbe(true) },
+                      }, probing ? t('probing') : t('probeSizes')))))
+                : null,
 
-            h(GhostButton, {
-              onClick: toggleCarry,
-              disabled: !chain,
-              title: t.text('carryHint'),
-              style: {
-                padding: '6px 10px',
-                borderStyle: carry ? 'solid' : 'dashed',
-                opacity: chain ? 1 : 0.45,
-                color: carry ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)',
-              },
-            }, carry ? t.text('carry') : t.text('carryOff')),
+              h('div', { className: 'dsh-img-toolbar' },
+                h('div', { className: 'dsh-img-toolbar-left' },
+                  h(Tooltip, { label: t('addImage'), side: 'top', portal: true },
+                    h(Button, {
+                      variant: 'ghost',
+                      size: 'sm',
+                      'aria-label': t('addImage'),
+                      icon: h(IconPaperclipOutlineRegular, { size: 15 }),
+                      onClick: () => fileInput.current?.click(),
+                    })),
+                  h('input', {
+                    ref: fileInput,
+                    type: 'file',
+                    accept: 'image/*',
+                    multiple: true,
+                    className: 'dsh-img-file-input',
+                    onChange: (event) => {
+                      void addReferences([...(event.target.files ?? [])])
+                      event.target.value = ''
+                    },
+                  }),
 
-            h(GhostButton, {
-              onClick: () => setShowNegative((value) => !value),
-              disabled: !caps.negativePrompt,
-              title: caps.negativePrompt ? undefined : t.text('unsupported'),
-              style: {
-                padding: '6px 10px',
-                borderStyle: showNegative ? 'solid' : 'dashed',
-                opacity: caps.negativePrompt ? 1 : 0.45,
-                color: form.negativePrompt.length > 0
-                  ? 'var(--dsw-alias-brand-primary)'
-                  : 'var(--dsw-alias-label-secondary)',
-              },
-            }, t.text('negative')),
-
-            h('span', { style: { flex: 1 } }),
-
-            h('button', {
-              type: 'button',
-              onClick: submit,
-              disabled: busy,
-              title: `${t.text('generate')}  ·  Enter`,
-              'aria-label': t.text('generate'),
-              style: {
-                width: 38, height: 38, borderRadius: '50%', border: 'none',
-                flex: '0 0 auto', display: 'inline-flex',
-                alignItems: 'center', justifyContent: 'center',
-                cursor: busy ? 'default' : 'pointer',
-                background: busy
-                  ? 'var(--dsw-alias-state-idle-primary)'
-                  : 'var(--dsw-alias-brand-primary)',
-                opacity: busy ? 0.85 : 1,
-                transition: 'opacity 120ms ease, transform 120ms ease',
-              },
-            },
-              busy
-                ? h('span', {
-                  style: {
-                    width: 14, height: 14, borderRadius: '50%',
-                    border: '2px solid rgba(255,255,255,0.45)',
-                    borderTopColor: '#fff',
-                    display: 'inline-block',
-                    animation: 'dsh-image-studio-spin 0.8s linear infinite',
+                  h('select', {
+                    className: 'dsh-img-select dsh-img-model-select',
+                    value: currentKnown ? currentModel : '',
+                    title: t('model'),
+                    'aria-label': t('model'),
+                    onChange: (event) => {
+                      const [providerId, model] = event.target.value.split('::')
+                      patch({ providerId: providerId ?? '', model: model ?? '' })
+                    },
                   },
-                })
-                : h('svg', {
-                  width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none',
-                  stroke: '#fff', strokeWidth: 2.4,
-                  strokeLinecap: 'round', strokeLinejoin: 'round',
-                  'aria-hidden': true,
-                },
-                  h('path', { d: 'M12 19V6' }),
-                  h('path', { d: 'M6 12l6-6 6 6' }))))))
+                    currentKnown ? null : h('option', { value: '' }, t('noModel')),
+                    modelGroups.image.length > 0
+                      ? h('optgroup', { label: t('imageModels') },
+                        modelGroups.image.map((row) => h('option', { key: row.value, value: row.value },
+                          `${row.label} · ${row.hint}${row.hasKey ? '' : ` (${t('noKey')})`}`)))
+                      : null,
+                    modelGroups.other.length > 0
+                      ? h('optgroup', { label: t('otherModels') },
+                        modelGroups.other.map((row) => h('option', { key: row.value, value: row.value },
+                          `${row.label} · ${row.hint}`)))
+                      : null),
 
-      const stream = h('div', {
-        ref: streamRef,
-        onScroll: onStreamScroll,
-        style: {
-          flex: '1 1 auto', minHeight: 0, overflowY: 'auto',
-          display: 'flex', flexDirection: 'column',
-          padding: '8px 18px 4px',
-        },
-      },
-        h('div', {
-          style: {
-            maxWidth: 1040, width: '100%', margin: '0 auto',
-            display: 'flex', flexDirection: 'column', gap: 20,
-            flex: '1 1 auto',
-          },
-        },
-          records.length === 0 && pending === null ? h(EmptyState) : null,
-          records.map((record) => h(RunRow, {
-            key: record.id,
-            record,
-            onReuse: reuse,
-            onContinue: continueFrom,
-            onOpen: (images, index) => setViewer({ images, index }),
-          })),
-          pending === null ? null : h(UserBubble, { record: pending }),
-          pending === null ? null : h(PendingCard, { startedAt: pending.startedAt }),
-          h(FailedCard, {
-            failed,
-            retrying,
-            copied,
-            onRetry: retryDownload,
-            onCopy: copyFailedLinks,
-          }),
-          error !== null
-            ? h('div', {
-              style: {
-                fontSize: 12, lineHeight: 1.6, padding: '9px 12px', borderRadius: 10,
-                color: 'var(--dsw-alias-state-error-primary)',
-                background: 'var(--dsw-alias-bg-layer-1)',
-                border: '1px solid var(--dsw-alias-state-error-primary)',
-                wordBreak: 'break-word',
-              },
-            }, error)
-            : null))
+                  h('select', {
+                    className: 'dsh-img-select dsh-img-ratio-select',
+                    value: parseRatio(form.customAspect) ?? form.aspect,
+                    title: t('ratio'),
+                    'aria-label': t('ratio'),
+                    onChange: (event) => patch({ aspect: event.target.value, customAspect: '' }),
+                  },
+                    caps.allowCustomAspect
+                      && parseRatio(form.customAspect) !== undefined
+                      && !caps.aspects.includes(parseRatio(form.customAspect))
+                      ? h('option', { value: parseRatio(form.customAspect) },
+                        `${parseRatio(form.customAspect)} · ${t('customRatio')}`)
+                      : null,
+                    caps.aspects.map((value) => h('option', { key: value, value },
+                      ratioLabels[value] === undefined ? value : `${value}  ${ratioLabels[value]}`))),
 
-      return h('div', {
-        style: {
-          display: 'flex', flexDirection: 'column',
-          height: '100%', minHeight: 0, width: '100%', boxSizing: 'border-box',
-          color: 'var(--dsw-alias-label-primary)',
-          background: 'var(--dsw-alias-bg-base)',
-          fontFamily: 'inherit',
+                  h('select', {
+                    className: 'dsh-img-select',
+                    value: form.resolution,
+                    title: t('resolution'),
+                    'aria-label': t('resolution'),
+                    disabled: caps.resolutions.length === 1,
+                    onChange: (event) => patch({ resolution: event.target.value }),
+                  }, caps.resolutions.map((value) => h('option', { key: value, value }, value))),
+
+                  h('span', { className: 'dsh-img-toolbar-sep', 'aria-hidden': true }),
+
+                  h(Pill, {
+                    active: chain,
+                    title: t('chainHint'),
+                    onClick: toggleChain,
+                  }, chain ? t('chain') : t('chainOff')),
+
+                  chain
+                    ? h(Pill, {
+                      active: carry,
+                      title: t('carryHint'),
+                      onClick: toggleCarry,
+                    }, carry ? t('carry') : t('carryOff'))
+                    : null,
+
+                  caps.negativePrompt
+                    ? h(Pill, {
+                      active: showNegative || form.negativePrompt.length > 0,
+                      onClick: () => setShowNegative((v) => !v),
+                    }, t('negative'))
+                    : null,
+
+                  h(Tooltip, { label: showAdvanced ? t('collapse') : t('advanced'), side: 'top', portal: true },
+                    h(Button, {
+                      variant: showAdvanced ? 'outline' : 'ghost',
+                      size: 'sm',
+                      icon: h(IconSlidersTwoOutlineRegular, { size: 14 }),
+                      'aria-label': showAdvanced ? t('collapse') : t('advanced'),
+                      onClick: () => setShowAdvanced((v) => !v),
+                    }))),
+
+                h(Button, {
+                  variant: 'primary',
+                  size: 'sm',
+                  disabled: busy || !currentKnown,
+                  icon: busy
+                    ? h(StateDot, { state: 'ongoing', size: 13 })
+                    : h(IconSparkleRegular, { size: 14 }),
+                  onClick: () => { void submit() },
+                }, busy ? t('generating') : t('generate')))))),
+
+        h(Modal, {
+          open: deleteTarget !== null,
+          onClose: () => setDeleteTarget(null),
+          title: t('deleteModalTitle'),
+          closeLabel: t('cancel'),
+          className: 'dsh-img-modal',
+          footer: h(React.Fragment, null,
+            h(Button, { variant: 'outline', onClick: () => setDeleteTarget(null) }, t('cancel')),
+            h(Button, {
+              variant: 'primary',
+              icon: h(IconTrashOutlineRegular, { size: 14 }),
+              onClick: () => { void confirmDeleteThread() },
+            }, t('deleteConfirm'))),
         },
-      },
-        h('style', null,
-          '@keyframes dsh-image-studio-spin{to{transform:rotate(360deg)}}'
-          + '@keyframes dsh-image-studio-shimmer{0%{background-position:180% 0}100%{background-position:-80% 0}}'),
-        h('div', {
-          style: {
-            flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: 10,
-            padding: '12px 20px 6px',
-          },
-        },
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 } },
-            h('div', {
-              style: { fontSize: 15, fontWeight: 650, color: 'var(--dsw-alias-label-primary)' },
-            }, t.text('title')),
-            h('div', {
-              style: {
-                fontSize: 11.5, color: 'var(--dsw-alias-label-secondary)',
-                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              },
-            }, t.text('subtitle'))),
-          h('span', { style: { flex: 1 } }),
-          h('select', {
-            value: threadId,
-            onChange: (event) => switchThread(event.target.value),
-            title: t.text('thread'),
-            style: { ...controlStyle, maxWidth: 240 },
-          },
-            threads.some((row) => row.id === threadId)
-              ? null
-              : h('option', { value: threadId }, t.text('newThreadName')),
-            threads.map((row) => h('option', { key: row.id, value: row.id },
-              `${row.title}（${row.count}）`))),
-          h(GhostButton, { onClick: newThread, style: { padding: '5px 10px' } }, t.text('newThread')),
-          h(GhostButton, {
-            onClick: () => {
-              if (!confirmDelete) {
-                setConfirmDelete(true)
-                setTimeout(() => setConfirmDelete(false), 4000)
-                return
-              }
-              void archiveThread()
-            },
-            title: t.text('deleteHint'),
-            style: {
-              padding: '5px 10px',
-              color: confirmDelete ? 'var(--dsw-alias-state-error-primary)' : undefined,
-              borderColor: confirmDelete ? 'var(--dsw-alias-state-error-primary)' : undefined,
-            },
-          }, confirmDelete ? t.text('deleteConfirm') : t.text('deleteThread')),
-          h(GhostButton, {
-            onClick: () => { void loadCatalog(); void loadHistory(threadId); void loadThreads() },
-            style: { padding: '5px 10px' },
-          }, t.text('refresh'))),
-        stream,
-        composer,
-        viewer === null ? null : h(Lightbox, {
-          images: viewer.images,
-          index: viewer.index,
-          onClose: () => setViewer(null),
-          onStep: (delta) => setViewer((current) => {
-            if (current === null) return current
-            const count = current.images.length
-            if (count === 0) return current
-            return { ...current, index: (current.index + delta + count) % count }
-          }),
-        }))
+          h('p', { className: 'dsh-img-modal-body' },
+            deleteTarget === null ? '' : t('deleteModalBody', { title: deleteTarget.title }))),
+
+        viewer === null
+          ? null
+          : h(Lightbox, {
+            images: viewer.images,
+            index: viewer.index,
+            record: viewer.record,
+            t,
+            onClose: () => setViewer(null),
+            onJump: (pos) => setViewer((current) => current === null ? null : { ...current, index: pos }),
+            onEditImage: (rec, idx) => { void continueFrom(rec, idx) },
+            onStep: (delta) => setViewer((current) => {
+              if (current === null) return current
+              const count = current.images.length
+              if (count === 0) return current
+              return { ...current, index: (current.index + delta + count) % count }
+            }),
+          }))
     }
 
-    /** Sidebar icon: a framed picture. */
+    /** Sidebar icon: a framed landscape picture matching sibling outline icons. */
     function PanelIcon(props) {
-      const size = props?.size ?? 18
-      const active = props?.active === true
-      const color = active ? 'var(--dsw-alias-brand-primary)' : 'currentColor'
+      const size = props?.size ?? 16
       return h('svg', {
-        width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
-        stroke: color, strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+        width: size,
+        height: size,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.15,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
         'aria-hidden': true,
       },
-        h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 3 }),
-        h('circle', { cx: 8.5, cy: 9.5, r: 1.6 }),
-        h('path', { d: 'M4 17.5l4.6-4.2 3.2 2.9 2.6-2.4 5.6 5.2' }))
+        h('rect', { x: 2, y: 2.5, width: 12, height: 11, rx: 2 }),
+        h('circle', { cx: 5.5, cy: 6, r: 1.1 }),
+        h('path', { d: 'M2.6 11.5l3-2.8 2.2 2 1.8-1.6 3.8 3.2' }))
     }
 
     return {
       inject: ['slots'],
       apply(ctx) {
+        if (typeof document !== 'undefined') {
+          ctx.effect(() => {
+            const existing = document.querySelector('style[data-image-studio-css="1"]')
+            if (existing !== null) existing.remove()
+            const tag = document.createElement('style')
+            tag.dataset.imageStudioCss = '1'
+            tag.textContent = STUDIO_CSS
+            document.head.appendChild(tag)
+            return () => { tag.remove() }
+          }, 'image-studio: stylesheet')
+        }
+
         try {
           if (ctx.locale !== undefined) {
             ctx.effect(() => ctx.locale.register(NS, { zh: DICT.zh, en: DICT.en }), 'image-studio: dictionaries')
+            const snap = typeof ctx.locale.getLocale === 'function' ? ctx.locale.getLocale() : null
+            if (typeof snap?.active === 'string') setActiveLang(snap.active)
+            if (typeof ctx.on === 'function') {
+              ctx.on('locale/change', (next) => {
+                if (typeof next?.active === 'string') setActiveLang(next.active)
+              })
+            }
           }
-        } catch { /* the page carries its own copy table */ }
+        } catch { /* fallback to browser language */ }
 
         ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main',
           key: PANEL_ID,
         }, ImageStudioPage))
 
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: `${PANEL_ID}.toast`,
+        }, ImageStudioToast))
+
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
           id: PANEL_ID,
           order: ENTRY_ORDER,
-          label: () => t.text('panel'),
+          label: () => (DICT[activeLang] ?? DICT.zh).panel,
         }, PanelIcon))
       },
     }
